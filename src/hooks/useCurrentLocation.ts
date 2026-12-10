@@ -15,7 +15,7 @@ export type LocationError =
   | "location_accuracy_low"
   | "region_unavailable";
 
-export interface GeoCoords { lat: number; lng: number; accuracy: number; heading: number | null; }
+export interface GeoCoords { lat: number; lng: number; accuracy: number; heading: number | null; speedMps: number; }
 export interface NearestIntersection { crsrdId: string; crsrdNm: string; lat: number; lng: number; distanceMeters: number; }
 export interface UseCurrentLocationResult {
   getLocation: () => void;
@@ -56,7 +56,7 @@ async function findNearestIntersection(coords: GeoCoords, signal: AbortSignal): 
     crsrdNm: String(payload.intersection.crsrdNm ?? ""),
     lat,
     lng,
-    distanceMeters: Number(payload.distanceMeters ?? distanceMeters(coords, { lat, lng, accuracy: coords.accuracy, heading: coords.heading })),
+    distanceMeters: Number(payload.distanceMeters ?? distanceMeters(coords, { lat, lng, accuracy: coords.accuracy, heading: coords.heading, speedMps: coords.speedMps })),
   };
 }
 
@@ -134,6 +134,7 @@ export function useCurrentLocation(): UseCurrentLocationResult {
         lng: pos.coords.longitude,
         accuracy: Number.isFinite(accuracy) ? accuracy : Number.POSITIVE_INFINITY,
         heading: Number.isFinite(pos.coords.heading ?? NaN) ? pos.coords.heading : null,
+        speedMps: Number.isFinite(pos.coords.speed ?? NaN) ? Math.max(0, pos.coords.speed ?? 0) : 0,
       };
       setLocation(coords);
       setLoading(false);
