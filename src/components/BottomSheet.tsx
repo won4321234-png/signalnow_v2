@@ -54,12 +54,24 @@ const TABS: { id: TabId; label: string; icon: typeof Info }[] = [
 ];
 
 function relativeAgo(updatedAt: string): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - new Date(updatedAt).getTime()) / 1000));
+  const value = updatedAt.trim();
+  if (!value) return "업데이트 시각 확인 불가";
+  let timestamp: number;
+  if (/^\\d{10}$/.test(value)) timestamp = Number(value) * 1000;
+  else if (/^\\d{13}$/.test(value)) timestamp = Number(value);
+  else if (/^\\d{14}$/.test(value)) {
+    const iso = value.slice(0, 4) + "-" + value.slice(4, 6) + "-" + value.slice(6, 8) + "T" + value.slice(8, 10) + ":" + value.slice(10, 12) + ":" + value.slice(12, 14);
+    timestamp = Date.parse(iso);
+  } else timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp) || timestamp - Date.now() > 60_000) return "업데이트 시각 확인 불가";
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
   if (seconds < 5) return "방금 전";
-  if (seconds < 60) return `${seconds}초 전`;
+  if (seconds < 60) return seconds + "초 전";
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}분 전`;
-  return `${Math.floor(minutes / 60)}시간 전`;
+  if (minutes < 60) return minutes + "분 전";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + "시간 전";
+  return Math.floor(hours / 24) + "일 전";
 }
 
 function PedestrianEstimateCard({ intersection }: { intersection: Intersection }) {
