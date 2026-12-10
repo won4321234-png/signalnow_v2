@@ -271,7 +271,7 @@ async function fetchSignalPage(pageNo: number, forceRefresh = false): Promise<Tr
 
   const promise = fetchTrafficSignalInfo({
     serviceKey: getServiceKey(),
-    stdgCd: activeQueryStdgCd,
+    stdgCd: getActiveRegion().stdgCd,
     pageNo,
     numOfRows: SIGNAL_PAGE_ROWS,
   }).then((page) => {
@@ -303,7 +303,7 @@ async function findSignalRecord(
     try {
       const targetedPage = await fetchTrafficSignalInfo({
         serviceKey: getServiceKey(),
-        stdgCd: activeQueryStdgCd,
+        stdgCd: getActiveRegion().stdgCd,
         pageNo: 1,
         numOfRows: SIGNAL_PAGE_ROWS,
         crsrdId: targetId,
