@@ -4,6 +4,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { DEFAULT_TRAFFIC_REGION, TRAFFIC_REGIONS, isTrafficRegionAvailable, type TrafficRegionId } from "@/data/regions";
 
 export type LocationError =
   | "permission_denied"
@@ -11,7 +12,8 @@ export type LocationError =
   | "timeout"
   | "unsupported"
   | "nearest_lookup_failed"
-  | "location_accuracy_low";
+  | "location_accuracy_low"
+  | "region_unavailable";
 
 export interface GeoCoords { lat: number; lng: number; accuracy: number; heading: number | null; }
 export interface NearestIntersection { crsrdId: string; crsrdNm: string; lat: number; lng: number; distanceMeters: number; }
@@ -38,7 +40,9 @@ function distanceMeters(a: GeoCoords, b: GeoCoords): number {
 
 async function findNearestIntersection(coords: GeoCoords, signal: AbortSignal): Promise<NearestIntersection | null> {
   const storedRegion = window.localStorage.getItem("signalnow-region");
-  const stdgCd = storedRegion === "ulsan" ? "3100000000" : "1100000000";
+  const regionId = storedRegion && Object.prototype.hasOwnProperty.call(TRAFFIC_REGIONS, storedRegion) ? storedRegion as TrafficRegionId : DEFAULT_TRAFFIC_REGION;
+  if (!isTrafficRegionAvailable(regionId)) throw new Error("Selected traffic region is not verified");
+  const stdgCd = TRAFFIC_REGIONS[regionId].stdgCd;
   const params = new URLSearchParams({ lat: String(coords.lat), lng: String(coords.lng), accuracy: String(coords.accuracy), stdgCd });
   const response = await fetch(`/api/location/nearest?${params.toString()}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(`Nearest intersection API ${response.status}`);
