@@ -138,7 +138,7 @@ export function BottomSheet({ open, intersection, status, signalLoading, viewMod
     const pedestrianFallback = viewMode === "pedestrian" && !hasActualPedestrianSignals;
     return (
       <div className="flex flex-col gap-6 px-5 py-5">
-        <AiRecommendationCard intersection={intersection} viewMode={viewMode} index={0} />
+        {viewMode !== "driver" && <AiRecommendationCard intersection={intersection} viewMode={viewMode} index={0} />}
         <div className="flex flex-col gap-4">
           {signalLoading ? <LoadingState /> : pedestrianFallback ? <PedestrianEstimateCard intersection={intersection} /> : modeSignals.length === 0 ? (
             <div className="rounded-2xl border border-border/15 bg-muted/30 px-4 py-5 text-center text-sm font-medium text-muted-foreground" role="status" aria-live="polite">{viewMode === "pedestrian" ? "보행 신호 데이터 없음" : "데이터 없음"}</div>
