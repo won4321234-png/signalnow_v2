@@ -59,7 +59,7 @@ function AppInner() {
   const [status, setStatus] = useState<DataStatus>("idle");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>(() => window.localStorage.getItem("signalnow-view-mode") === "pedestrian" ? "pedestrian" : "driver");
+  const [viewMode, setViewMode] = useState<ViewMode>("driver");
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -241,7 +241,7 @@ function AppInner() {
     if (mapViewOpen || !focusLocation) return;
     const pad = 0.012;
     void handleViewportChange({ south: focusLocation.lat - pad, west: focusLocation.lng - pad, north: focusLocation.lat + pad, east: focusLocation.lng + pad });
-  }, [mapViewOpen, focusLocation?.lat, focusLocation?.lng, handleViewportChange]);
+  }, [mapViewOpen, focusLocation?.lat, focusLocation?.lng, handleViewportChange, regionId]);
 
   const stableHeading = useMemo(() => {
     if (!activeLocation) return lastValidHeadingRef.current;
