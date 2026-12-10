@@ -31,7 +31,7 @@ function getCountdownSignals(signals: TrafficSignal[], receivedAt: number, now: 
 
 function getStoredRegion(): TrafficRegionId {
   const stored = window.localStorage.getItem("signalnow-region");
-  return stored && Object.prototype.hasOwnProperty.call(TRAFFIC_REGIONS, stored) ? stored as TrafficRegionId : DEFAULT_TRAFFIC_REGION;
+  return stored && Object.prototype.hasOwnProperty.call(TRAFFIC_REGIONS, stored) && TRAFFIC_REGIONS[stored as TrafficRegionId].availability === "active" ? stored as TrafficRegionId : DEFAULT_TRAFFIC_REGION;
 }
 
 function AppInner() {
@@ -45,13 +45,14 @@ function AppInner() {
   const [status, setStatus] = useState<DataStatus>("idle");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>("driver");
+  const [viewMode, setViewMode] = useState<ViewMode>(() => window.localStorage.getItem("signalnow-view-mode") === "pedestrian" ? "pedestrian" : "driver");
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [loginOpen, setLoginOpen] = useState(false);
   const [page, setPage] = useState<Page>("map");
   const [signalLoadingId, setSignalLoadingId] = useState<string | null>(null);
   const [signalStatus, setSignalStatus] = useState<Record<string, SignalLoadStatus>>({});
+  const changeViewMode = useCallback((mode: ViewMode) => { window.localStorage.setItem("signalnow-view-mode", mode); setViewMode(mode); }, []);
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
   const [debugInfo, setDebugInfo] = useState<DebugInfo>({ apiStatus: "-", itemCount: 0, targetId: "-", matched: false, extractedCount: 0, finalCount: 0, state: "idle", reason: "", signalDiagnostics: [], receivedAt: null });
   const viewportRequestRef = useRef(0);
@@ -153,14 +154,15 @@ function AppInner() {
             setCountdownNow(refreshedAt);
             setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === refreshTargetId ? { ...intersection, signals: result.signals } : intersection));
           } else {
-            if (previousSignals && !signalDataRef.current.has(refreshTargetId)) signalDataRef.current.set(refreshTargetId, previousSignals);
-            if (previousReceivedAt && !signalReceivedAtRef.current.has(refreshTargetId)) signalReceivedAtRef.current.set(refreshTargetId, previousReceivedAt);
+            signalDataRef.current.delete(refreshTargetId);
+            signalReceivedAtRef.current.delete(refreshTargetId);
+            setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === refreshTargetId ? { ...intersection, signals: [] } : intersection));
             const previousAttempt = retry?.attempt ?? 0;
             const delay = SIGNAL_REFRESH_BACKOFF_MS[Math.min(previousAttempt, SIGNAL_REFRESH_BACKOFF_MS.length - 1)];
             signalRefreshRetryRef.current.set(refreshTargetId, { attempt: previousAttempt + 1, nextRetryAt: Date.now() + delay });
           }
           setSignalStatus((prev) => ({ ...prev, [refreshTargetId]: result.status }));
-          setDebugInfo((info) => ({ ...info, apiStatus: result.debug.apiStatus, itemCount: result.debug.itemCount, targetId: refreshTargetId, matched: result.debug.matched, extractedCount: result.signals.length, finalCount: refreshSucceeded ? result.signals.length : previousSignals?.length ?? 0, state: result.status, reason: refreshSucceeded ? "" : result.debug.failureReason, signalDiagnostics: result.debug.signalDiagnostics, receivedAt: refreshSucceeded ? Date.now() : previousReceivedAt ?? info.receivedAt }));
+          setDebugInfo((info) => ({ ...info, apiStatus: result.debug.apiStatus, itemCount: result.debug.itemCount, targetId: refreshTargetId, matched: result.debug.matched, extractedCount: result.signals.length, finalCount: refreshSucceeded ? result.signals.length : 0, state: result.status, reason: refreshSucceeded ? "" : result.debug.failureReason, signalDiagnostics: result.debug.signalDiagnostics, receivedAt: refreshSucceeded ? Date.now() : previousReceivedAt ?? info.receivedAt }));
         })
         .catch((error) => {
           const retry = signalRefreshRetryRef.current.get(refreshTargetId);
@@ -203,6 +205,9 @@ function AppInner() {
       })
       .catch(() => {
         if (requestId !== signalRequestRef.current) return;
+        signalDataRef.current.delete(selectedId);
+        signalReceivedAtRef.current.delete(selectedId);
+        setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === selectedId ? { ...intersection, signals: [] } : intersection));
         setSignalStatus((prev) => ({ ...prev, [selectedId]: "error" }));
       })
       .finally(() => {
