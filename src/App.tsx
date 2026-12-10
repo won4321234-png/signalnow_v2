@@ -411,8 +411,10 @@ function PedestrianFocusView({ intersections, now }: { intersections: Intersecti
   return <section aria-label="보행 집중 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
     <p className="rounded-xl bg-muted px-4 py-3 text-center text-sm font-extrabold">현장 보행신호 우선</p>
     {intersections.map((intersection) => {
-      const actual = intersection.signals.filter((signal) => signal.movement === "Pedestrian");
-      const estimate = estimatePedestrianSignal(intersection.crsrdId, intersection.signals);
+      const receivedAt = signalReceivedAtRef.current.get(intersection.crsrdId) ?? null;
+      const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
+      const actual = sourceSignals.filter((signal) => signal.movement === "Pedestrian");
+      const estimate = estimatePedestrianSignal(intersection.crsrdId, sourceSignals);
       const signal = actual[0];
       const isEstimated = !signal;
       const status = signal ? signal.state === "protected-Movement-Allowed" ? "보행 신호" : signal.state === "protected-clearance" ? "보행 종료 단계" : "대기" : estimate.available ? estimate.status === "walk" ? "보행 가능 시점 후보" : "대기" : "신호 확인 불가";
