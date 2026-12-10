@@ -313,65 +313,7 @@ async function findSignalRecord(
         signalMatchPageCache.set(targetId, 1);
         return { record: targetedPage.items[targetedIndex], pageNo: 1, page: targetedPage };
       }
-      if (activeQueryStdgCd !== "ALL") {
-        const unscopedPage = await fetchTrafficSignalInfo({
-          serviceKey: getServiceKey(),
-          stdgCd: "ALL",
-          pageNo: 1,
-          numOfRows: SIGNAL_PAGE_ROWS,
-          crsrdId: targetId,
-        });
-        const unscopedIndex = unscopedPage.items.findIndex((item) => normalizeId(item.crsrdId) === targetId);
-        if (unscopedIndex >= 0) {
-          activeQueryStdgCd = "ALL";
-          signalPageCache.clear();
-          signalPagePromiseCache.clear();
-          signalTotalPages = 0;
-          signalMatchPageCache.set(targetId, 1);
-          return { record: unscopedPage.items[unscopedIndex], pageNo: 1, page: unscopedPage };
-        }
-      }
-    } catch {
-      // Fall back to the paginated search below when the provider does not support filtering.
-    }
-  }
-
-  if (forceRefresh && cachedPageNo) {
-    const page = await fetchSignalPage(cachedPageNo, true);
-    const index = page.items.findIndex((item) => normalizeId(item.crsrdId) === targetId);
-    if (index >= 0) return { record: page.items[index], pageNo: cachedPageNo, page };
-    signalMatchPageCache.delete(targetId);
-  }
-
-  const firstPage = await fetchSignalPage(1, forceRefresh);
-  const firstIndex = firstPage.items.findIndex((item) => normalizeId(item.crsrdId) === targetId);
-  if (firstIndex >= 0) {
-    signalMatchPageCache.set(targetId, 1);
-    return { record: firstPage.items[firstIndex], pageNo: 1, page: firstPage };
-  }
-
-  const totalPagesForSearch = Math.max(
-    signalTotalPages,
-    firstPage.totalCount > 0 ? Math.ceil(firstPage.totalCount / SIGNAL_PAGE_ROWS) : 1,
-  );
-  if (totalPagesForSearch <= 1) return null;
-
-  for (let pageNo = 2; pageNo <= totalPagesForSearch; pageNo += 1) {
-    const cached = signalPageCache.get(pageNo);
-    if (!cached) continue;
-    const index = cached.findIndex((item) => normalizeId(item.crsrdId) === targetId);
-    if (index >= 0) {
-      const page: TrafficApiPageResult<KlidSignalRecord> = {
-        totalCount: signalTotalPages * SIGNAL_PAGE_ROWS,
-        items: cached,
-        debug: {
-          apiStatus: "cached",
-          via: "proxy",
-          responseReceived: true,
-          itemCount: cached.length,
-          sampleIds: cached.slice(0, 5).map((item) => normalizeId(item.crsrdId)).filter(Boolean),
-        },
-      };
+;
       signalMatchPageCache.set(targetId, pageNo);
       return { record: cached[index], pageNo, page };
     }
