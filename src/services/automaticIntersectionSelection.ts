@@ -8,6 +8,7 @@ export interface IntersectionCandidate {
   bearingDegrees: number;
   headingDeltaDegrees: number;
   isGroundTruthApproachMatch: boolean;
+  matchedApproachDirection: import("@/types/traffic").ApproachDirection | null;
 }
 export interface SelectionMemory { lockedIntersectionId: string | null; }
 export interface SelectionOptions {
@@ -47,7 +48,7 @@ export function rankForwardIntersections(
   user: GeoPoint,
   heading: number | null,
   intersections: Intersection[],
-  groundTruthApproachIds: ReadonlySet<string> = new Set(),
+  groundTruthApproachBearings: ReadonlyMap<string, Array<{ direction: import("@/types/traffic").ApproachDirection; bearing: number }>> = new Map(),
   options: SelectionOptions = {},
 ): IntersectionCandidate[] {
   const cone = options.forwardConeDegrees ?? 40;
@@ -56,7 +57,12 @@ export function rankForwardIntersections(
     const distanceMeters = distanceBetweenMeters(user, target);
     const bearingDegrees = bearingBetweenDegrees(user, target);
     const headingDeltaDegrees = heading === null ? 180 : angularDifferenceDegrees(heading, bearingDegrees);
-    return { intersection, distanceMeters, bearingDegrees, headingDeltaDegrees, isGroundTruthApproachMatch: groundTruthApproachIds.has(intersection.crsrdId) };
+    const approaches = groundTruthApproachBearings.get(intersection.crsrdId) ?? [];
+    const matchedApproach = heading === null ? undefined : approaches
+      .map((approach) => ({ ...approach, delta: angularDifferenceDegrees(heading, approach.bearing) }))
+      .filter((approach) => approach.delta <= cone)
+      .sort((a, b) => a.delta - b.delta)[0];
+    return { intersection, distanceMeters, bearingDegrees, headingDeltaDegrees, isGroundTruthApproachMatch: Boolean(matchedApproach), matchedApproachDirection: matchedApproach?.direction ?? null };
   });
   return candidates
     .filter((candidate) => candidate.distanceMeters <= (options.releaseDistanceMeters ?? 900))
