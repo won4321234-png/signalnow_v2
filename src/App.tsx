@@ -340,7 +340,12 @@ function AppInner() {
   const handleProfileClick = useCallback(() => setPage("mypage"), []);
   const handleBackToMap = useCallback(() => setPage("map"), []);
   const handleSettingsClick = useCallback(() => setPage("settings"), []);
-  useEffect(() => {\n    if (viewMode !== "pedestrian" || mapViewOpen) return;\n    const timer = window.setInterval(() => setCountdownNow(Date.now()), 1000);\n    return () => window.clearInterval(timer);\n  }, [viewMode, mapViewOpen]);\n  const panelStatus: DataStatus = status === "loading" ? "loading" : status === "error" ? "error" : "success";
+  useEffect(() => {
+    if (viewMode !== "pedestrian" || mapViewOpen) return;
+    const timer = window.setInterval(() => setCountdownNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [viewMode, mapViewOpen]);
+  const panelStatus: DataStatus = status === "loading" ? "loading" : status === "error" ? "error" : "success";
   const selectedSignalStatus = selectedId ? signalStatus[selectedId] : undefined;
   const debug = debugEnabled();
 
