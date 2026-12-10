@@ -361,7 +361,7 @@ function AppInner() {
             <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
           <main className="absolute inset-x-0 bottom-0 top-14 flex flex-col items-center justify-center overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
-            {viewMode === "driver" ? <DriverSignalCard intersection={selectedForwardCandidate?.intersection ?? null} approachDirection={selectedForwardCandidate?.matchedApproachDirection ?? null} nextIntersection={nextForwardCandidate?.intersection ?? null} receivedAt={selectedForwardCandidate ? signalReceivedAtRef.current.get(selectedForwardCandidate.intersection.crsrdId) ?? null : null} now={countdownNow} onNext={() => { selectionMemoryRef.current.lockedIntersectionId = null; setManualNextOffset((value) => value + 1); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} />}
+            {viewMode === "driver" ? <DriverSignalCard intersection={selectedForwardCandidate?.intersection ?? null} approachDirection={selectedForwardCandidate?.matchedApproachDirection ?? null} nextIntersection={nextForwardCandidate?.intersection ?? null} receivedAt={selectedForwardCandidate ? signalReceivedAtRef.current.get(selectedForwardCandidate.intersection.crsrdId) ?? null : null} now={countdownNow} onNext={() => { selectionMemoryRef.current.lockedIntersectionId = null; setManualNextOffset((value) => value + 1); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
           <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap intersections={intersections} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} sheetOpen={sheetOpen} /></div>
@@ -411,12 +411,12 @@ function DriverSignalCard({ intersection, approachDirection, nextIntersection, r
   </section>;
 }
 
-function PedestrianFocusView({ intersections, now }: { intersections: Intersection[]; now: number }) {
+function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersections: Intersection[]; now: number; receivedAtFor: (id: string) => number | null }) {
   if (intersections.length === 0) return <div className="w-full max-w-xl rounded-3xl border border-border/30 bg-card p-6 text-center"><h1 className="text-xl font-black">횡단보도 확인 중</h1><p className="mt-2 text-sm text-muted-foreground">주변 교차로와 보행 신호 데이터를 확인하고 있습니다.</p></div>;
   return <section aria-label="보행 집중 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
     <p className="rounded-xl bg-muted px-4 py-3 text-center text-sm font-extrabold">현장 보행신호 우선</p>
     {intersections.map((intersection) => {
-      const receivedAt = signalReceivedAtRef.current.get(intersection.crsrdId) ?? null;
+      const receivedAt = receivedAtFor(intersection.crsrdId);
       const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
       const actual = sourceSignals.filter((signal) => signal.movement === "Pedestrian");
       const estimate = estimatePedestrianSignal(intersection.crsrdId, sourceSignals);
