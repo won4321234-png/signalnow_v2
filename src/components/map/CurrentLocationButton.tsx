@@ -22,6 +22,7 @@ const ERROR_TITLES: Record<LocationError, string> = {
   unsupported: "이 브라우저는 위치 기능을 지원하지 않습니다.",
   nearest_lookup_failed: "주변 교차로를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.",
   location_accuracy_low: "위치 정확도가 낮습니다. GPS가 잘 잡히는 야외에서 다시 시도해 주세요.",
+  region_unavailable: "선택한 지역은 아직 교통 데이터 연동 검증이 완료되지 않았습니다.",
 };
 
 export function CurrentLocationButton({ onLocate, loading, error, className }: CurrentLocationButtonProps) {
