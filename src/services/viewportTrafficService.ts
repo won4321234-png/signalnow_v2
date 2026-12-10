@@ -271,7 +271,7 @@ async function fetchSignalPage(pageNo: number, forceRefresh = false): Promise<Tr
 
   const promise = fetchTrafficSignalInfo({
     serviceKey: getServiceKey(),
-    stdgCd: getActiveRegion().stdgCd,
+    stdgCd: activeQueryStdgCd,
     pageNo,
     numOfRows: SIGNAL_PAGE_ROWS,
   }).then((page) => {
@@ -303,7 +303,7 @@ async function findSignalRecord(
     try {
       const targetedPage = await fetchTrafficSignalInfo({
         serviceKey: getServiceKey(),
-        stdgCd: getActiveRegion().stdgCd,
+        stdgCd: activeQueryStdgCd,
         pageNo: 1,
         numOfRows: SIGNAL_PAGE_ROWS,
         crsrdId: targetId,
@@ -312,6 +312,24 @@ async function findSignalRecord(
       if (targetedIndex >= 0) {
         signalMatchPageCache.set(targetId, 1);
         return { record: targetedPage.items[targetedIndex], pageNo: 1, page: targetedPage };
+      }
+      if (activeQueryStdgCd !== "ALL") {
+        const unscopedPage = await fetchTrafficSignalInfo({
+          serviceKey: getServiceKey(),
+          stdgCd: "ALL",
+          pageNo: 1,
+          numOfRows: SIGNAL_PAGE_ROWS,
+          crsrdId: targetId,
+        });
+        const unscopedIndex = unscopedPage.items.findIndex((item) => normalizeId(item.crsrdId) === targetId);
+        if (unscopedIndex >= 0) {
+          activeQueryStdgCd = "ALL";
+          signalPageCache.clear();
+          signalPagePromiseCache.clear();
+          signalTotalPages = 0;
+          signalMatchPageCache.set(targetId, 1);
+          return { record: unscopedPage.items[unscopedIndex], pageNo: 1, page: unscopedPage };
+        }
       }
     } catch {
       // Fall back to the paginated search below when the provider does not support filtering.
