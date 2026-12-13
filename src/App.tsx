@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BottomSheet } from "@/components/BottomSheet";
 import { Header } from "@/components/Header";
@@ -13,6 +13,8 @@ import { bearingBetweenDegrees, distanceBetweenMeters, rankForwardIntersections,
 import { estimatePedestrianSignal } from "@/services/pedestrianSignalEstimationService";
 import { createLiveSignalSnapshot, toCompactLiveSignalSnapshot } from "@/services/liveSignalSnapshot";
 import { cn } from "@/lib/utils";
+import type { DriveScenarioId, DriveSimulationRoute, DriveSimulationState, DriveSimulationSample } from "@/services/driveSimulator";
+const DriveSimulatorHud = lazy(() => import("@/components/DriveSimulatorHud"));
 
 import { AuthProvider } from "@/auth/context/AuthContext";
 import { LoginModal } from "@/auth/components/LoginModal";
@@ -40,16 +42,29 @@ function getStoredRegion(): TrafficRegionId {
 }
 
 function AppInner() {
+  const simulatorEnabled = useMemo(() => { const query = new URLSearchParams(window.location.search); return query.get("sim") === "1" || query.get("debug") === "1"; }, []);
+  const [simModule, setSimModule] = useState<typeof import("@/services/driveSimulator") | null>(null);
+  const [simScenario, setSimScenario] = useState<DriveScenarioId>("continuous");
+  const [simRoute, setSimRoute] = useState<DriveSimulationRoute | null>(null);
+  const simStateRef = useRef<DriveSimulationState | null>(null);
+  const simRouteKeyRef = useRef("");
+  const [simSample, setSimSample] = useState<DriveSimulationSample | null>(null);
+  const [simPlaying, setSimPlaying] = useState(false);
+  const [simMultiplier, setSimMultiplier] = useState<1 | 2 | 4>(1);
+  const [simNoiseEnabled, setSimNoiseEnabled] = useState(true);
+  const [simError, setSimError] = useState<string | null>(null);
+  const simDatasetLoadedRef = useRef(false);
   const [regionId, setRegionId] = useState<TrafficRegionId>(() => getStoredRegion());
   const [mapViewOpen, setMapViewOpen] = useState(false);
   const currentRegionIdRef = useRef(regionId);
   currentRegionIdRef.current = regionId;
   const { location: focusLocation, getLocation: requestFocusLocation } = useCurrentLocation();
-  useEffect(() => { requestFocusLocation(); }, [requestFocusLocation]);
+  useEffect(() => { if (!simulatorEnabled) requestFocusLocation(); }, [requestFocusLocation, simulatorEnabled]);
+  useEffect(() => { if (!simulatorEnabled) return; let cancelled=false; void import("@/services/driveSimulator").then(module=>{if(!cancelled)setSimModule(module);}).catch(error=>{if(!cancelled)setSimError(error instanceof Error?error.message:String(error));}); return()=>{cancelled=true;}; },[simulatorEnabled]);
   const region = TRAFFIC_REGIONS[regionId];
   const [intersections, setIntersections] = useState<Intersection[]>([]);
   const [gpsLocation, setGpsLocation] = useState<GeoCoords | null>(null);
-  const activeLocation = focusLocation ?? gpsLocation;
+  const activeLocation: GeoCoords | null = simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : focusLocation ?? gpsLocation;
   const [groundTruthLayouts, setGroundTruthLayouts] = useState<Record<string, ManualIntersectionLayout>>({});
   const lastValidHeadingRef = useRef<number | null>(null);
   const lastHeadingPositionRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -92,6 +107,11 @@ function AppInner() {
     signalRefreshRetryRef.current.clear();
     signalRouteRequestRef.current.clear();
     groundTruthRequestRef.current.clear();
+    simDatasetLoadedRef.current = false;
+    simRouteKeyRef.current = "";
+    setSimRoute(null);
+    setSimSample(null);
+    setSimPlaying(false);
     selectionMemoryRef.current.lockedIntersectionId = null;
     selectionMemoryRef.current.lockedCandidate = null;
     selectionMemoryRef.current.lastUserPosition = null;
@@ -147,6 +167,11 @@ function AppInner() {
   }, []);
 
   useEffect(() => { configureTrafficRegion(regionId); }, [regionId]);
+  useEffect(()=>{if(!simulatorEnabled||!simModule||simDatasetLoadedRef.current)return;let cancelled=false;const pad=.095;void loadIntersectionsForViewport({south:region.center.lat-pad,west:region.center.lng-pad,north:region.center.lat+pad,east:region.center.lng+pad}).then(loaded=>{if(cancelled)return;setIntersections(current=>{const merged=new Map(current.map(item=>[item.crsrdId,item]));for(const item of loaded)merged.set(item.crsrdId,{...item,signals:merged.get(item.crsrdId)?.signals??item.signals});return[...merged.values()];});simDatasetLoadedRef.current=true;}).catch(error=>{if(!cancelled)setSimError(error instanceof Error?error.message:String(error));});return()=>{cancelled=true;};},[simulatorEnabled,simModule,region.center.lat,region.center.lng]);
+  useEffect(()=>{if(!simulatorEnabled||!simModule||intersections.length<3)return;const key=simScenario+":"+intersections.map(item=>item.crsrdId+"@"+item.mapCtptIntLat+","+item.mapCtptIntLot).join("|");if(simRouteKeyRef.current===key)return;const route=simModule.buildDriveRoute(intersections,region.center,simScenario);if(!route){setSimError("실제 교차로 데이터가 부족해 경로를 생성하지 못했습니다. 울산 지도 중심 주변 교차로 로딩을 확인하세요.");setSimRoute(null);simStateRef.current=null;setSimSample(null);return;}simRouteKeyRef.current=key;const state=simModule.createDriveSimulation(route);simStateRef.current=state;selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,state,simNoiseEnabled));setSimError(null);setSimPlaying(false);},[simulatorEnabled,simModule,intersections,region.center.lat,region.center.lng,simScenario]);
+  useEffect(()=>{if(!simulatorEnabled||!simModule||!simRoute||!simPlaying)return;const timer=window.setInterval(()=>{const current=simStateRef.current;if(!current)return;const tick=simModule.advanceDriveSimulation(simRoute,current,200,simMultiplier,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);if(tick.state.distanceMeters>=simRoute.totalDistanceMeters)setSimPlaying(false);},200);return()=>window.clearInterval(timer);},[simulatorEnabled,simModule,simRoute,simPlaying,simMultiplier,simNoiseEnabled]);
+  const resetSimulator=useCallback(()=>{if(!simModule||!simRoute)return;const state=simModule.createDriveSimulation(simRoute);simStateRef.current=state;setSimSample(simModule.sampleDriveSimulation(simRoute,state,simNoiseEnabled));setSimPlaying(false);selectionMemoryRef.current={lockedIntersectionId:null};},[simModule,simRoute,simNoiseEnabled]);
+  const seekSimulator=useCallback((progress:number)=>{if(!simModule||!simRoute||!simStateRef.current)return;const tick=simModule.seekDriveSimulation(simRoute,simStateRef.current,progress,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);},[simModule,simRoute,simNoiseEnabled]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -286,8 +311,8 @@ function AppInner() {
     ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings, { includeUnmatchedApproaches: true })
     : [], [activeLocation, stableHeading, intersections, groundTruthBearings]);
   const forwardCandidates = useMemo(() => activeLocation
-    ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings)
-    : [], [activeLocation, stableHeading, intersections, groundTruthBearings]);
+    ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings, simulatorEnabled ? { includeUnmatchedApproaches: true } : {})
+    : [], [activeLocation, stableHeading, intersections, groundTruthBearings, simulatorEnabled]);
   const pedestrianCandidates = useMemo(() => activeLocation ? [...intersections]
     .map((intersection) => ({ intersection, distance: distanceBetweenMeters({ lat: activeLocation.lat, lng: activeLocation.lng }, { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot }) }))
     .sort((a, b) => a.distance - b.distance).slice(0, 2).map(({ intersection }) => intersection) : [], [activeLocation, intersections]);
@@ -426,7 +451,7 @@ function AppInner() {
             {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onOpenNext={(id) => { setSelectedId(id); setSheetOpen(true); setMapViewOpen(true); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
-          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} sheetOpen={sheetOpen} /></div>
+          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
           <div className="absolute inset-x-0 top-0 z-[60] flex items-center justify-between gap-3 border-b border-border/20 bg-background/90 px-4 py-2 backdrop-blur">
             <div className="flex min-h-12 items-center gap-2"><button type="button" onClick={() => changeViewMode("driver")} className="min-h-12 rounded-xl px-3 text-sm font-bold">운전으로</button><button type="button" onClick={() => changeViewMode("pedestrian")} className="min-h-12 rounded-xl px-3 text-sm font-bold">보행으로</button></div>
             <button type="button" onClick={() => { setMapViewOpen(false); setSheetOpen(false); }} className="min-h-12 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground">집중 화면</button>
@@ -440,7 +465,8 @@ function AppInner() {
       </div>}
       {page === "mypage" && <MyPage onBack={handleBackToMap} onSettingsClick={handleSettingsClick} />}
       {page === "settings" && <SettingsPage onBack={handleBackToMap} />}
-      <LoginModal open={loginOpen} onOpenChange={setLoginOpen} />
+      {simulatorEnabled && <Suspense fallback={null}><DriveSimulatorHud route={simRoute} sample={simSample ? {...simSample,heading:stableHeading ?? simSample.heading,lockState:selectedForwardCandidate ? "LOCKED" : simSample.lockState, targetIntersectionId:selectedForwardCandidate?.intersection.crsrdId ?? simSample.targetIntersectionId,targetIntersectionName:selectedForwardCandidate?.intersection.crsrdNm ?? simSample.targetIntersectionName,targetDistanceMeters:selectedForwardCandidate?.distanceMeters ?? simSample.targetDistanceMeters,crossTrackMeters:selectedForwardCandidate?.crossTrackDistanceMeters ?? simSample.crossTrackMeters} : null} scenario={simScenario} playing={simPlaying} multiplier={simMultiplier} noiseEnabled={simNoiseEnabled} error={simError} onScenarioChange={scenario=>{setSimScenario(scenario);setSimPlaying(false);simRouteKeyRef.current="";}} onPlayChange={setSimPlaying} onReset={resetSimulator} onMultiplierChange={setSimMultiplier} onNoiseChange={enabled=>{setSimNoiseEnabled(enabled);if(simModule&&simRoute&&simStateRef.current)setSimSample(simModule.sampleDriveSimulation(simRoute,simStateRef.current,enabled));}} onSeek={seekSimulator}/></Suspense>}
+            <LoginModal open={loginOpen} onOpenChange={setLoginOpen} />
     </div>
   );
 }
