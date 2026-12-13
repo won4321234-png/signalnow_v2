@@ -179,17 +179,18 @@ function AppInner() {
     if(!simulatorEnabled||!simModule)return;
     if(routeDraftPoints.length===0){setRouteDraftPoints([point]);setSimPlaying(false);setSimError("출발지를 선택했습니다. 도착지를 지도에서 선택하세요.");return;}
     if(routeDraftPoints.length!==1)return;
-    const origin=routeDraftPoints[0];setRouteDraftPoints([origin,point]);setRouteDrawing(false);setSimPlaying(false);
+    const origin=routeDraftPoints[0];setRouteDrawing(false);setSimPlaying(false);
     try{
       const query=new URLSearchParams({origin:`${origin.lng},${origin.lat}`,destination:`${point.lng},${point.lat}`});
       const response=await fetch(`/api/directions?${query.toString()}`);
       const payload=await response.json() as {points?:DriveRoutePoint[];error?:string};
       if(!response.ok||!Array.isArray(payload.points)||payload.points.length<2)throw new Error(payload.error||"카카오모빌리티 경로 조회 실패");
       const route=simModule.buildCustomDriveRoute(payload.points,intersections,simScenario);if(!route)throw new Error("도로 선형을 시뮬레이터 경로로 변환하지 못했습니다.");
+      setRouteDraftPoints(payload.points);
       simStateRef.current=simModule.createDriveSimulation(route);selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,simStateRef.current,simNoiseEnabled));setSimError(null);
     }catch(error){setSimError(`실제 도로 경로 실패: ${error instanceof Error?error.message:String(error)} · 기존 프리셋 경로를 유지합니다.`);setRouteDraftPoints([]);}
   },[simulatorEnabled,simModule,routeDraftPoints,intersections,simScenario,simNoiseEnabled]);
-  const toggleRouteDrawing=useCallback(()=>{if(!simulatorEnabled)return;setRouteDraftPoints([]);setRouteDrawing(v=>!v);setMapViewOpen(true);setSheetOpen(false);setSimPlaying(false);},[simulatorEnabled]);
+  const toggleRouteDrawing=useCallback(()=>{if(!simulatorEnabled)return;setSimPlaying(false);setRouteDraftPoints([]);setRouteDrawing(v=>!v);setMapViewOpen(true);setSheetOpen(false);},[simulatorEnabled]);
   const resetSimulator=useCallback(()=>{if(!simModule||!simRoute)return;const state=simModule.createDriveSimulation(simRoute);simStateRef.current=state;setSimSample(simModule.sampleDriveSimulation(simRoute,state,simNoiseEnabled));setSimPlaying(false);selectionMemoryRef.current={lockedIntersectionId:null};},[simModule,simRoute,simNoiseEnabled]);
   const seekSimulator=useCallback((progress:number)=>{if(!simModule||!simRoute||!simStateRef.current)return;const tick=simModule.seekDriveSimulation(simRoute,simStateRef.current,progress,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);},[simModule,simRoute,simNoiseEnabled]);
 
