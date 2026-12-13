@@ -13,7 +13,7 @@ import { bearingBetweenDegrees, distanceBetweenMeters, rankForwardIntersections,
 import { estimatePedestrianSignal } from "@/services/pedestrianSignalEstimationService";
 import { createLiveSignalSnapshot, toCompactLiveSignalSnapshot } from "@/services/liveSignalSnapshot";
 import { cn } from "@/lib/utils";
-import type { DriveScenarioId, DriveSimulationRoute, DriveSimulationState, DriveSimulationSample } from "@/services/driveSimulator";
+import type { DriveScenarioId, DriveSimulationRoute, DriveSimulationState, DriveSimulationSample, DriveRoutePoint } from "@/services/driveSimulator";
 const DriveSimulatorHud = lazy(() => import("@/components/DriveSimulatorHud"));
 
 import { AuthProvider } from "@/auth/context/AuthContext";
