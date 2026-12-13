@@ -103,11 +103,20 @@ export function rankForwardIntersections(
     const nearest = intersections.map((intersection) => {
       const target = { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot };
       const distanceMeters = distanceBetweenMeters(user, target);
+      const bearingDegrees = bearingBetweenDegrees(user, target);
+      // With no GPS heading yet, use the user-to-junction bearing as a temporary
+      // approach vector and match it against the actual signal/GT approaches.
+      const matched = matchApproach(
+        intersection,
+        bearingDegrees,
+        groundTruthApproachBearings.get(intersection.crsrdId) ?? [],
+        approachTolerance,
+      );
       return {
-        intersection, distanceMeters, bearingDegrees: bearingBetweenDegrees(user, target),
-        headingDeltaDegrees: 180, crossTrackDistanceMeters: distanceMeters,
-        alongTrackDistanceMeters: 0, isGroundTruthApproachMatch: false,
-        matchedApproachDirection: null,
+        intersection, distanceMeters, bearingDegrees,
+        headingDeltaDegrees: matched?.delta ?? 180, crossTrackDistanceMeters: distanceMeters,
+        alongTrackDistanceMeters: 0, isGroundTruthApproachMatch: matched?.groundTruth ?? false,
+        matchedApproachDirection: matched?.direction ?? null,
       };
     }).filter((candidate) => candidate.distanceMeters <= (options.acquireDistanceMeters ?? 500))
       .sort((a, b) => a.distanceMeters - b.distanceMeters);

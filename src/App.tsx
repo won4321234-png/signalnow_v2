@@ -334,8 +334,9 @@ function AppInner() {
       try {
         const response = await fetch(`/api/ground-truth/${encodeURIComponent(id)}`, { cache: "no-store" });
         if (!response.ok) return null;
-        const layout = await response.json() as ManualIntersectionLayout;
-        return layout?.intersectionId === id ? [id, layout] as const : null;
+        const layout = await response.json() as ManualIntersectionLayout | null;
+        // A 200/null response means this AUTO intersection has no Ground Truth yet.
+        return layout && layout.intersectionId === id ? [id, layout] as const : null;
       } catch { return null; }
     })).then((results) => {
       if (requestedRegion !== currentRegionIdRef.current) return;
@@ -421,8 +422,8 @@ function AppInner() {
             </div>
             <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
-          <main className="absolute inset-x-0 bottom-0 top-14 flex flex-col items-center justify-center overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
-            {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
+          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start px-3 pt-2", viewMode === "driver" ? "overflow-hidden pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
+            {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onOpenNext={(id) => { setSelectedId(id); setSheetOpen(true); setMapViewOpen(true); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
           <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} sheetOpen={sheetOpen} /></div>
@@ -444,8 +445,9 @@ function AppInner() {
   );
 }
 
-function DriverSignalCard({ route, receivedAtFor, now }: { route: IntersectionCandidate[]; receivedAtFor: (id: string) => number | null; now: number }) {
+function DriverSignalCard({ route, receivedAtFor, now, onOpenNext }: { route: IntersectionCandidate[]; receivedAtFor: (id: string) => number | null; now: number; onOpenNext: (id: string) => void }) {
   const current = route[0] ?? null;
+  const nextIntersection = route[1]?.intersection ?? null;
   const intersection = current?.intersection ?? null;
   const approachDirection = current?.matchedApproachDirection ?? null;
   const signals = intersection && approachDirection !== null ? intersection.signals.filter((signal) => signal.direction === approachDirection && (signal.movement === "Straight" || signal.movement === "Left Turn")) : [];
@@ -455,14 +457,14 @@ function DriverSignalCard({ route, receivedAtFor, now }: { route: IntersectionCa
   const receivedAt = intersection ? receivedAtFor(intersection.crsrdId) : null;
   const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
   const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
-  if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto w-full max-w-xl rounded-3xl border border-border/30 bg-card p-6 text-center"><h1 className="text-xl font-black">교차로 확인 중</h1><p className="mt-2 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p></section>;
+  if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-end gap-3"><div className="rounded-3xl border border-border/30 bg-card p-5 text-center"><h1 className="text-xl font-black">교차로 확인 중</h1><p className="mt-2 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p></div><button type="button" disabled className="flex min-h-12 w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground opacity-50">다음 교차로 확인 중</button></section>;
   const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>, compact = false) => {
     const live = toCompactLiveSignalSnapshot(item);
     const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
     const tileStatus = item.status === "live" && seconds !== null ? "live" : item.status === "stale" ? "stale" : "unavailable";
     const color = tileStatus !== "live" ? "bg-muted" : live.phaseColor === "green" ? "bg-signal-green" : live.phaseColor === "yellow" ? "bg-signal-yellow" : live.phaseColor === "red" ? "bg-signal-red" : "bg-muted";
     const textColor = tileStatus !== "live" ? "text-muted-foreground" : live.phaseColor === "green" ? "text-signal-green" : live.phaseColor === "yellow" ? "text-signal-yellow" : live.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
-    return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-44 rounded-3xl p-4 shadow-sm sm:min-h-52 sm:p-6")}>
+    return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(8rem,21svh,11rem)] rounded-3xl p-3 shadow-sm sm:min-h-52 sm:p-6")}>
       <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", color)} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
       <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
       <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "갱신 끊김" : "--"}</p>
@@ -482,15 +484,21 @@ function DriverSignalCard({ route, receivedAtFor, now }: { route: IntersectionCa
     };
     return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
-  return <section aria-label="운전 집중 신호 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
-    <div className="grid grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
-    <div className="min-w-0"><h1 className="truncate text-xl font-black tracking-tight">{intersectionName}</h1><p className="mt-1 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p></div>
-    <div className="space-y-2">
-      {route.slice(1, 3).map((candidate, index) => <div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-muted/30 px-3 py-3">
+  return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-between gap-2">
+    <div className="min-w-0 shrink-0">
+      <h1 className="truncate text-xl font-black tracking-tight">{intersectionName}</h1>
+      <p className="mt-1 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p>
+    </div>
+    <div className="grid shrink-0 grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
+    <div className="min-h-0 space-y-1.5 overflow-hidden">
+      {route.slice(1, 3).map((candidate, index) => <div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-muted/30 px-3 py-2">
         <div className="min-w-0"><p className="text-[10px] font-extrabold text-muted-foreground">{index === 0 ? "2순위 · 다음" : "3순위 · 다다음"}</p><p className="truncate text-sm font-bold">{candidate.intersection.crsrdNm}</p></div>
         {routeSignalSummary(candidate)}
       </div>)}
     </div>
+    <button type="button" disabled={!nextIntersection} onClick={() => nextIntersection && onOpenNext(nextIntersection.crsrdId)} className="mt-auto flex min-h-12 w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
+      {nextIntersection ? `다음 교차로 · ${nextIntersection.crsrdNm}` : "다음 교차로 확인 중"}
+    </button>
   </section>;
 }
 

@@ -83,10 +83,13 @@ export default async function handler(req: Request, res: Response) {
         .maybeSingle();
 
       if (error) {
+        const code = error && typeof error === "object" ? (error as { code?: string }).code : undefined;
+        // PGRST116 can represent an empty single-row result; missing Ground Truth is not a server failure.
+        if (code === "PGRST116") return jsonResponse(res, 200, null);
         logSupabaseError("GET", intersectionId, error);
         return jsonResponse(res, 500, { error: "Ground Truth read failed" });
       }
-      if (!data) return jsonResponse(res, 404, { error: "Ground Truth not found" });
+      if (!data || data.layout == null) return jsonResponse(res, 200, null);
       return jsonResponse(res, 200, data.layout);
     } catch (error) {
       console.error("[ground-truth] GET exception", { intersectionId, message: error instanceof Error ? error.message : String(error) });
