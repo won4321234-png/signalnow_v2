@@ -501,7 +501,7 @@ function AppInner() {
             </div>
             <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
-          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start px-3 pt-2", viewMode === "driver" ? "overflow-hidden pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
+          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start px-3 pt-2", viewMode === "driver" ? (simulatorEnabled ? "overflow-hidden pb-[calc(7.25rem+env(safe-area-inset-bottom))]" : "overflow-hidden pb-[max(0.5rem,env(safe-area-inset-bottom))]") : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
             {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onOpenNext={(id) => { setSelectedId(id); setSheetOpen(true); setMapViewOpen(true); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
