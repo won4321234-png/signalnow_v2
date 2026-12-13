@@ -53,8 +53,10 @@ function AppInner() {
   const [simMultiplier, setSimMultiplier] = useState<1 | 2 | 4>(1);
   const [simNoiseEnabled, setSimNoiseEnabled] = useState(true);
   const [simError, setSimError] = useState<string | null>(null);
-  const [routeDrawing, setRouteDrawing] = useState(false);
+  const [routeStage, setRouteStage] = useState<"idle"|"picking_origin"|"picking_destination"|"ready">("idle");
   const [routeDraftPoints, setRouteDraftPoints] = useState<DriveRoutePoint[]>([]);
+  const [routeEndpoints, setRouteEndpoints] = useState<DriveRoutePoint[]>([]);
+  const routeSelectionRef = useRef<DriveRoutePoint[]>([]);
   const simDatasetLoadedRef = useRef(false);
   const [regionId, setRegionId] = useState<TrafficRegionId>(() => getStoredRegion());
   const [mapViewOpen, setMapViewOpen] = useState(false);
@@ -173,24 +175,34 @@ function AppInner() {
 
   useEffect(() => { configureTrafficRegion(regionId); }, [regionId]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||simDatasetLoadedRef.current)return;let cancelled=false;const pad=.095;void loadIntersectionsForViewport({south:region.center.lat-pad,west:region.center.lng-pad,north:region.center.lat+pad,east:region.center.lng+pad}).then(loaded=>{if(cancelled)return;setIntersections(current=>{const merged=new Map(current.map(item=>[item.crsrdId,item]));for(const item of loaded)merged.set(item.crsrdId,{...item,signals:merged.get(item.crsrdId)?.signals??item.signals});return[...merged.values()];});simDatasetLoadedRef.current=true;}).catch(error=>{if(!cancelled)setSimError(error instanceof Error?error.message:String(error));});return()=>{cancelled=true;};},[simulatorEnabled,simModule,region.center.lat,region.center.lng]);
-  useEffect(()=>{if(!simulatorEnabled||!simModule||intersections.length<3)return;const key=simScenario+":"+intersections.map(item=>item.crsrdId+"@"+item.mapCtptIntLat+","+item.mapCtptIntLot).join("|");if(simRouteKeyRef.current===key)return;simRouteKeyRef.current=key;const route=simModule.buildDriveRoute(intersections,region.center,simScenario);if(!route){setSimError("실제 교차로 데이터가 부족해 경로를 생성하지 못했습니다. 울산 지도 중심 주변 교차로 로딩을 확인하세요.");setSimRoute(null);simStateRef.current=null;setSimSample(null);return;}const state=simModule.createDriveSimulation(route);simStateRef.current=state;selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,state,simNoiseEnabled));setSimError(null);setSimPlaying(false);},[simulatorEnabled,simModule,intersections,region.center.lat,region.center.lng,simScenario]);
+  useEffect(()=>{if(!simulatorEnabled||!simModule||intersections.length<3||routeStage==="ready"||routeStage==="picking_origin"||routeStage==="picking_destination")return;const key=simScenario+":"+intersections.map(item=>item.crsrdId+"@"+item.mapCtptIntLat+","+item.mapCtptIntLot).join("|");if(simRouteKeyRef.current===key)return;simRouteKeyRef.current=key;const route=simModule.buildDriveRoute(intersections,region.center,simScenario);if(!route){setSimError("실제 교차로 데이터가 부족해 경로를 생성하지 못했습니다. 울산 지도 중심 주변 교차로 로딩을 확인하세요.");setSimRoute(null);simStateRef.current=null;setSimSample(null);return;}const state=simModule.createDriveSimulation(route);simStateRef.current=state;selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,state,simNoiseEnabled));setSimError(null);setSimPlaying(false);},[simulatorEnabled,simModule,intersections,region.center.lat,region.center.lng,simScenario,routeStage]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||!simRoute||!simPlaying)return;const timer=window.setInterval(()=>{const current=simStateRef.current;if(!current)return;const tick=simModule.advanceDriveSimulation(simRoute,current,200,simMultiplier,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);if(tick.state.distanceMeters>=simRoute.totalDistanceMeters)setSimPlaying(false);},200);return()=>window.clearInterval(timer);},[simulatorEnabled,simModule,simRoute,simPlaying,simMultiplier,simNoiseEnabled]);
   const handleRoutePoint = useCallback(async (point: DriveRoutePoint) => {
     if(!simulatorEnabled||!simModule)return;
-    if(routeDraftPoints.length===0){setRouteDraftPoints([point]);setSimPlaying(false);setSimError("출발지를 선택했습니다. 도착지를 지도에서 선택하세요.");return;}
-    if(routeDraftPoints.length!==1)return;
-    const origin=routeDraftPoints[0];setRouteDrawing(false);setSimPlaying(false);
+    if(routeStage==="picking_origin"){
+      routeSelectionRef.current=[point];setRouteEndpoints([point]);setRouteDraftPoints([point]);setRouteStage("picking_destination");setSimError(null);
+      return;
+    }
+    if(routeStage!=="picking_destination")return;
+    const origin=routeSelectionRef.current[0];if(!origin)return;
+    const endpoints=[origin,point];routeSelectionRef.current=endpoints;setRouteEndpoints(endpoints);setSimPlaying(false);
     try{
       const query=new URLSearchParams({origin:`${origin.lng},${origin.lat}`,destination:`${point.lng},${point.lat}`});
       const response=await fetch(`/api/directions?${query.toString()}`);
       const payload=await response.json() as {points?:DriveRoutePoint[];error?:string};
       if(!response.ok||!Array.isArray(payload.points)||payload.points.length<2)throw new Error(payload.error||"카카오모빌리티 경로 조회 실패");
-      const route=simModule.buildCustomDriveRoute(payload.points,intersections,simScenario);if(!route)throw new Error("도로 선형을 시뮬레이터 경로로 변환하지 못했습니다.");
-      setRouteDraftPoints(payload.points);
-      simStateRef.current=simModule.createDriveSimulation(route);selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,simStateRef.current,simNoiseEnabled));setSimError(null);
-    }catch(error){setSimError(`실제 도로 경로 실패: ${error instanceof Error?error.message:String(error)} · 기존 프리셋 경로를 유지합니다.`);setRouteDraftPoints([]);}
-  },[simulatorEnabled,simModule,routeDraftPoints,intersections,simScenario,simNoiseEnabled]);
-  const toggleRouteDrawing=useCallback(()=>{if(!simulatorEnabled)return;setSimPlaying(false);setRouteDraftPoints([]);setRouteDrawing(v=>!v);setMapViewOpen(true);setSheetOpen(false);},[simulatorEnabled]);
+      const route=simModule.buildCustomDriveRoute(payload.points,intersections,simScenario);if(!route)throw new Error("실제 도로 폴리라인을 시뮬레이터 경로로 변환하지 못했습니다.");
+      simRouteKeyRef.current="custom:kakao-directions:"+Date.now();
+      simStateRef.current=simModule.createDriveSimulation(route);selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,simStateRef.current,false));setRouteDraftPoints(payload.points);setRouteStage("ready");setSimError(null);
+    }catch(error){setRouteStage("picking_destination");setRouteDraftPoints([origin]);setSimError(`실제 도로 경로 생성 실패: ${error instanceof Error?error.message:String(error)} · 도착지를 다시 선택하세요.`);}
+  },[simulatorEnabled,simModule,routeStage,intersections,simScenario]);
+  const toggleRouteDrawing=useCallback(()=>{
+    if(!simulatorEnabled)return;
+    setSimPlaying(false);
+    if(routeStage==="picking_origin"||routeStage==="picking_destination"){setRouteStage("idle");setRouteEndpoints([]);setRouteDraftPoints([]);routeSelectionRef.current=[];}
+    else{setRouteStage("picking_origin");setRouteEndpoints([]);setRouteDraftPoints([]);routeSelectionRef.current=[];setSimError(null);}
+    setMapViewOpen(true);setSheetOpen(false);
+  },[simulatorEnabled,routeStage]);
   const resetSimulator=useCallback(()=>{if(!simModule||!simRoute)return;const state=simModule.createDriveSimulation(simRoute);simStateRef.current=state;setSimSample(simModule.sampleDriveSimulation(simRoute,state,simNoiseEnabled));setSimPlaying(false);selectionMemoryRef.current={lockedIntersectionId:null};},[simModule,simRoute,simNoiseEnabled]);
   const seekSimulator=useCallback((progress:number)=>{if(!simModule||!simRoute||!simStateRef.current)return;const tick=simModule.seekDriveSimulation(simRoute,simStateRef.current,progress,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);},[simModule,simRoute,simNoiseEnabled]);
 
@@ -493,7 +505,7 @@ function AppInner() {
             {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onOpenNext={(id) => { setSelectedId(id); setSheetOpen(true); setMapViewOpen(true); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
-          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap routeDrawingEnabled={simulatorEnabled && routeDrawing} routeDraftPoints={routeDraftPoints} onRoutePoint={handleRoutePoint} intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
+          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap routeDrawingEnabled={simulatorEnabled && (routeStage==="picking_origin"||routeStage==="picking_destination")} routeDraftPoints={routeDraftPoints} routeEndpoints={routeEndpoints} onRoutePoint={handleRoutePoint} intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
           <div className="absolute inset-x-0 top-0 z-[60] flex items-center justify-between gap-3 border-b border-border/20 bg-background/90 px-4 py-2 backdrop-blur">
             <div className="flex min-h-12 items-center gap-2"><button type="button" onClick={() => changeViewMode("driver")} className="min-h-12 rounded-xl px-3 text-sm font-bold">운전으로</button><button type="button" onClick={() => changeViewMode("pedestrian")} className="min-h-12 rounded-xl px-3 text-sm font-bold">보행으로</button></div>
             <button type="button" onClick={() => { setMapViewOpen(false); setSheetOpen(false); }} className="min-h-12 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground">집중 화면</button>
@@ -507,7 +519,7 @@ function AppInner() {
       </div>}
       {page === "mypage" && <MyPage onBack={handleBackToMap} onSettingsClick={handleSettingsClick} />}
       {page === "settings" && <SettingsPage onBack={handleBackToMap} />}
-      {simulatorEnabled && <Suspense fallback={null}><DriveSimulatorHud route={simRoute} sample={simSample ? {...simSample,heading:stableHeading ?? simSample.heading,lockState:selectedForwardCandidate ? "LOCKED" : simSample.lockState, targetIntersectionId:selectedForwardCandidate?.intersection.crsrdId ?? simSample.targetIntersectionId,targetIntersectionName:selectedForwardCandidate?.intersection.crsrdNm ?? simSample.targetIntersectionName,targetDistanceMeters:selectedForwardCandidate?.distanceMeters ?? simSample.targetDistanceMeters,crossTrackMeters:selectedForwardCandidate?.crossTrackDistanceMeters ?? simSample.crossTrackMeters} : null} scenario={simScenario} playing={simPlaying} multiplier={simMultiplier} noiseEnabled={simNoiseEnabled} error={simError} onScenarioChange={scenario=>{setSimScenario(scenario);setSimPlaying(false);simRouteKeyRef.current="";}} onPlayChange={setSimPlaying} onReset={resetSimulator} onMultiplierChange={setSimMultiplier} onNoiseChange={enabled=>{setSimNoiseEnabled(enabled);if(simModule&&simRoute&&simStateRef.current)setSimSample(simModule.sampleDriveSimulation(simRoute,simStateRef.current,enabled));}} onSeek={seekSimulator} routeDrawing={routeDrawing} onToggleRouteDrawing={toggleRouteDrawing}/></Suspense>}
+      {simulatorEnabled && <Suspense fallback={null}><DriveSimulatorHud route={simRoute} sample={simSample ? {...simSample,heading:stableHeading ?? simSample.heading,lockState:selectedForwardCandidate ? "LOCKED" : simSample.lockState, targetIntersectionId:selectedForwardCandidate?.intersection.crsrdId ?? simSample.targetIntersectionId,targetIntersectionName:selectedForwardCandidate?.intersection.crsrdNm ?? simSample.targetIntersectionName,targetDistanceMeters:selectedForwardCandidate?.distanceMeters ?? simSample.targetDistanceMeters,crossTrackMeters:selectedForwardCandidate?.crossTrackDistanceMeters ?? simSample.crossTrackMeters} : null} scenario={simScenario} playing={simPlaying} multiplier={simMultiplier} noiseEnabled={simNoiseEnabled} error={simError} onScenarioChange={scenario=>{setSimScenario(scenario);setSimPlaying(false);setRouteStage("idle");setRouteEndpoints([]);setRouteDraftPoints([]);routeSelectionRef.current=[];simRouteKeyRef.current="";}} onPlayChange={setSimPlaying} onReset={resetSimulator} onMultiplierChange={setSimMultiplier} onNoiseChange={enabled=>{setSimNoiseEnabled(enabled);if(simModule&&simRoute&&simStateRef.current)setSimSample(simModule.sampleDriveSimulation(simRoute,simStateRef.current,enabled));}} onSeek={seekSimulator} routeStage={routeStage} onToggleRouteDrawing={toggleRouteDrawing}/></Suspense>}
             <LoginModal open={loginOpen} onOpenChange={setLoginOpen} />
     </div>
   );
@@ -535,7 +547,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onOpenNext }: { route: In
     return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(8rem,21svh,11rem)] rounded-3xl p-3 shadow-sm sm:min-h-52 sm:p-6")}>
       <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", color)} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
       <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
-      <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "갱신 끊김" : "--"}</p>
+      <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "갱신 끊김" : "신호 데이터 미연동 교차로"}</p>
     </div>;
   };
   const routeSignalSummary = (candidate: IntersectionCandidate) => {
@@ -548,7 +560,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onOpenNext }: { route: In
       const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
       const color = snapshot.status !== "live" ? "text-muted-foreground" : snapshot.phaseColor === "green" ? "text-signal-green" : snapshot.phaseColor === "yellow" ? "text-signal-yellow" : snapshot.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
       const label = movement === "Straight" ? "직진" : "좌회전";
-      return <span className="whitespace-nowrap text-[11px] font-bold">{label} <span className={cn("tabular-nums", color)}>{snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "갱신 끊김" : "--"}</span></span>;
+      return <span className="whitespace-nowrap text-[11px] font-bold">{label} <span className={cn("tabular-nums", color)}>{snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "갱신 끊김" : "미연동"}</span></span>;
     };
     return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
