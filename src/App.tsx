@@ -52,7 +52,8 @@ function AppInner() {
   const [simPlaying, setSimPlaying] = useState(false);
   const [simMultiplier, setSimMultiplier] = useState<1 | 2 | 4>(1);
   const [simNoiseEnabled, setSimNoiseEnabled] = useState(true);
-  const [simError, setSimError] = useState<string | null>(null);\n  const [routeDrawing, setRouteDrawing] = useState(false);\n  const [routeDraftPoints, setRouteDraftPoints] = useState<DriveRoutePoint[]>([]);
+  const [simError, setSimError] = useState<string | null>(null);
+  const [routeDrawing, setRouteDrawing] = useState(false);\n  const [routeDraftPoints, setRouteDraftPoints] = useState<DriveRoutePoint[]>([]);
   const simDatasetLoadedRef = useRef(false);
   const [regionId, setRegionId] = useState<TrafficRegionId>(() => getStoredRegion());
   const [mapViewOpen, setMapViewOpen] = useState(false);
