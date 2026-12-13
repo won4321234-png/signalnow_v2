@@ -93,7 +93,9 @@ function AppInner() {
   const signalRefreshInFlightRef = useRef(false);
   const signalRefreshRetryRef = useRef<Map<string, SignalRefreshRetry>>(new Map());
   const signalRouteRequestRef = useRef<Set<string>>(new Set());
+  // In-flight requests prevent overlap; resolved IDs cache both layouts and null/failures for this session.
   const groundTruthRequestRef = useRef<Set<string>>(new Set());
+  const groundTruthResolvedRef = useRef<Set<string>>(new Set());
 
   const handleRegionChange = useCallback((nextRegionId: TrafficRegionId) => {
     if (nextRegionId === regionId) return;
@@ -107,6 +109,7 @@ function AppInner() {
     signalRefreshRetryRef.current.clear();
     signalRouteRequestRef.current.clear();
     groundTruthRequestRef.current.clear();
+    groundTruthResolvedRef.current.clear();
     simDatasetLoadedRef.current = false;
     simRouteKeyRef.current = "";
     setSimRoute(null);
@@ -350,24 +353,45 @@ function AppInner() {
     setSheetOpen(false);
   }, [viewMode, selectedForwardCandidate?.intersection.crsrdId]);
   useEffect(() => {
-    const ids = forwardDiscoveryCandidates.slice(0, 10).map((candidate) => candidate.intersection.crsrdId);
-    const missing = ids.filter((id) => !groundTruthLayouts[id] && !groundTruthRequestRef.current.has(id));
+    // Ground Truth is only a calibration aid: query the three highest-priority
+    // forward candidates, never the wider discovery list on every 200 ms tick.
+    const targets = forwardDiscoveryCandidates.slice(0, 3);
+    const missing = targets
+      .map((candidate) => candidate.intersection.crsrdId)
+      .filter((id) =>
+        !groundTruthLayouts[id] &&
+        !groundTruthResolvedRef.current.has(id) &&
+        !groundTruthRequestRef.current.has(id)
+      );
     if (!missing.length) return;
+
     const requestedRegion = regionId;
     missing.forEach((id) => groundTruthRequestRef.current.add(id));
     void Promise.all(missing.map(async (id) => {
+      let result: readonly [string, ManualIntersectionLayout] | null = null;
       try {
         const response = await fetch(`/api/ground-truth/${encodeURIComponent(id)}`, { cache: "no-store" });
-        if (!response.ok) return null;
-        const layout = await response.json() as ManualIntersectionLayout | null;
-        // A 200/null response means this AUTO intersection has no Ground Truth yet.
-        return layout && layout.intersectionId === id ? [id, layout] as const : null;
-      } catch { return null; }
+        if (response.ok) {
+          const layout = await response.json() as ManualIntersectionLayout | null;
+          // Cache null as a completed lookup too; AUTO intersections commonly have no layout.
+          if (layout && layout.intersectionId === id) result = [id, layout] as const;
+        }
+      } catch {
+        // Treat an unavailable optional calibration record as resolved for this session.
+      } finally {
+        groundTruthRequestRef.current.delete(id);
+        if (requestedRegion === currentRegionIdRef.current) {
+          groundTruthResolvedRef.current.add(id);
+        }
+      }
+      return result;
     })).then((results) => {
       if (requestedRegion !== currentRegionIdRef.current) return;
+      const layouts = results.filter((result): result is readonly [string, ManualIntersectionLayout] => result !== null);
+      if (!layouts.length) return;
       setGroundTruthLayouts((current) => {
         const next = { ...current };
-        for (const result of results) if (result) next[result[0]] = result[1];
+        for (const [id, layout] of layouts) next[id] = layout;
         return next;
       });
     });
