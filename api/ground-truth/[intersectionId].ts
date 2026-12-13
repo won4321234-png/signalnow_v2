@@ -75,6 +75,12 @@ export default async function handler(req: Request, res: Response) {
   if (!intersectionId) return jsonResponse(res, 400, { error: "intersectionId is required" });
 
   if (req.method === "GET") {
+    // Ground Truth is optional calibration metadata. Missing configuration,
+    // missing rows, query errors, and transient exceptions must never break driving.
+    if (!supabase) {
+      console.error("[ground-truth] GET skipped: Supabase environment is not configured", { intersectionId });
+      return jsonResponse(res, 200, null);
+    }
     try {
       const { data, error } = await supabase
         .from("ground_truth")
@@ -83,21 +89,22 @@ export default async function handler(req: Request, res: Response) {
         .maybeSingle();
 
       if (error) {
-        const code = error && typeof error === "object" ? (error as { code?: string }).code : undefined;
-        // PGRST116 can represent an empty single-row result; missing Ground Truth is not a server failure.
-        if (code === "PGRST116") return jsonResponse(res, 200, null);
         logSupabaseError("GET", intersectionId, error);
-        return jsonResponse(res, 500, { error: "Ground Truth read failed" });
+        return jsonResponse(res, 200, null);
       }
       if (!data || data.layout == null) return jsonResponse(res, 200, null);
       return jsonResponse(res, 200, data.layout);
     } catch (error) {
-      console.error("[ground-truth] GET exception", { intersectionId, message: error instanceof Error ? error.message : String(error) });
-      return jsonResponse(res, 500, { error: "Ground Truth read failed" });
+      console.error("[ground-truth] GET exception; returning null", { intersectionId, message: error instanceof Error ? error.message : String(error) });
+      return jsonResponse(res, 200, null);
     }
   }
 
   if (req.method === "PUT") {
+    if (!supabase) {
+      console.error("[ground-truth] PUT failed: Supabase environment is not configured", { intersectionId });
+      return jsonResponse(res, 503, { error: "Ground Truth storage is unavailable" });
+    }
     try {
       let body: Record<string, unknown> | undefined;
       if (typeof req.body === "string") {
@@ -138,6 +145,10 @@ export default async function handler(req: Request, res: Response) {
   }
 
   if (req.method === "DELETE") {
+    if (!supabase) {
+      console.error("[ground-truth] DELETE failed: Supabase environment is not configured", { intersectionId });
+      return jsonResponse(res, 503, { error: "Ground Truth storage is unavailable" });
+    }
     try {
       const { error } = await supabase
         .from("ground_truth")
