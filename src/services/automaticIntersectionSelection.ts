@@ -160,14 +160,11 @@ export function selectIntersectionWithHysteresis(
   const locked = memory.lockedCandidate ?? candidates.find((candidate) => candidate.intersection.crsrdId === memory.lockedIntersectionId) ?? null;
   if (locked && user && heading !== null) {
     const target = { lat: locked.intersection.mapCtptIntLat, lng: locked.intersection.mapCtptIntLot };
-    const previousPosition = memory.lastUserPosition;
-    const previousAlongTrack = previousPosition
-      ? distanceBetweenMeters(previousPosition, target) * Math.cos(radians(((bearingBetweenDegrees(previousPosition, target) - heading + 540) % 360) - 180))
-      : null;
+    // Use the current signed along-track position. Requiring the immediately previous
+    // 200 ms sample to be ahead of the center makes a 25 m release impossible at normal
+    // speeds; the previous sample will already be behind the center long before -25 m.
     const currentAlongTrack = distanceBetweenMeters(user, target) * Math.cos(radians(((bearingBetweenDegrees(user, target) - heading + 540) % 360) - 180));
-    const crossedAndCleared = previousAlongTrack !== null
-      && previousAlongTrack > 0
-      && currentAlongTrack <= -(options.passedCenterDistanceMeters ?? 25);
+    const crossedAndCleared = currentAlongTrack <= -(options.passedCenterDistanceMeters ?? 25);
     memory.lastUserPosition = user;
     if (!crossedAndCleared) {
       const refreshed = candidates.find((candidate) => candidate.intersection.crsrdId === locked.intersection.crsrdId);
