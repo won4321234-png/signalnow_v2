@@ -142,7 +142,7 @@ export function rankForwardIntersections(
       isGroundTruthApproachMatch: matched?.groundTruth ?? false,
       matchedApproachDirection: matched?.direction ?? null,
     }];
-  }).sort((a, b) => a.distanceMeters - b.distanceMeters);
+  }).sort((a, b) => a.alongTrackDistanceMeters - b.alongTrackDistanceMeters || a.distanceMeters - b.distanceMeters);
 }
 
 function angularDifferenceSigned(a: number, b: number): number {
