@@ -9,7 +9,7 @@ import { DEFAULT_TRAFFIC_REGION, TRAFFIC_REGIONS, type TrafficRegionId } from "@
 import type { DataStatus, Intersection, TrafficSignal, ViewMode } from "@/types/traffic";
 import { useCurrentLocation, type GeoCoords } from "@/hooks/useCurrentLocation";
 import type { ManualIntersectionLayout } from "@/types/intersectionLayout";
-import { distanceBetweenMeters, rankForwardIntersections, resolveStableHeading, selectIntersectionWithHysteresis, type SelectionMemory } from "@/services/automaticIntersectionSelection";
+import { bearingBetweenDegrees, distanceBetweenMeters, rankForwardIntersections, resolveStableHeading, selectIntersectionWithHysteresis, type IntersectionCandidate, type SelectionMemory } from "@/services/automaticIntersectionSelection";
 import { estimatePedestrianSignal } from "@/services/pedestrianSignalEstimationService";
 import { createLiveSignalSnapshot, toCompactLiveSignalSnapshot } from "@/services/liveSignalSnapshot";
 import { cn } from "@/lib/utils";
@@ -42,6 +42,8 @@ function getStoredRegion(): TrafficRegionId {
 function AppInner() {
   const [regionId, setRegionId] = useState<TrafficRegionId>(() => getStoredRegion());
   const [mapViewOpen, setMapViewOpen] = useState(false);
+  const currentRegionIdRef = useRef(regionId);
+  currentRegionIdRef.current = regionId;
   const { location: focusLocation, getLocation: requestFocusLocation } = useCurrentLocation();
   useEffect(() => { requestFocusLocation(); }, [requestFocusLocation]);
   const region = TRAFFIC_REGIONS[regionId];
@@ -49,8 +51,8 @@ function AppInner() {
   const [gpsLocation, setGpsLocation] = useState<GeoCoords | null>(null);
   const activeLocation = focusLocation ?? gpsLocation;
   const [groundTruthLayouts, setGroundTruthLayouts] = useState<Record<string, ManualIntersectionLayout>>({});
-  const [manualNextOffset, setManualNextOffset] = useState(0);
   const lastValidHeadingRef = useRef<number | null>(null);
+  const lastHeadingPositionRef = useRef<{ lat: number; lng: number } | null>(null);
   const selectionMemoryRef = useRef<SelectionMemory>({ lockedIntersectionId: null });
   const [searchIntersections, setSearchIntersections] = useState<Intersection[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -75,6 +77,8 @@ function AppInner() {
   const signalReceivedAtRef = useRef<Map<string, number>>(new Map());
   const signalRefreshInFlightRef = useRef(false);
   const signalRefreshRetryRef = useRef<Map<string, SignalRefreshRetry>>(new Map());
+  const signalRouteRequestRef = useRef<Set<string>>(new Set());
+  const groundTruthRequestRef = useRef<Set<string>>(new Set());
 
   const handleRegionChange = useCallback((nextRegionId: TrafficRegionId) => {
     if (nextRegionId === regionId) return;
@@ -86,8 +90,14 @@ function AppInner() {
     signalReceivedAtRef.current.clear();
     signalRefreshInFlightRef.current = false;
     signalRefreshRetryRef.current.clear();
+    signalRouteRequestRef.current.clear();
+    groundTruthRequestRef.current.clear();
+    selectionMemoryRef.current.lockedIntersectionId = null;
+    selectionMemoryRef.current.lockedCandidate = null;
+    selectionMemoryRef.current.lastUserPosition = null;
     setRegionId(nextRegionId);
     setIntersections([]);
+    setGroundTruthLayouts({});
     setSearchIntersections([]);
     setSearchLoading(false);
     setSearchReady(false);
@@ -245,7 +255,17 @@ function AppInner() {
 
   const stableHeading = useMemo(() => {
     if (!activeLocation) return lastValidHeadingRef.current;
-    const heading = resolveStableHeading({ lat: activeLocation.lat, lng: activeLocation.lng, heading: activeLocation.heading, speedMps: activeLocation.speedMps }, lastValidHeadingRef.current);
+    const previousPosition = lastHeadingPositionRef.current;
+    const movementBearing = previousPosition && distanceBetweenMeters(previousPosition, activeLocation) >= 3
+      ? bearingBetweenDegrees(previousPosition, activeLocation)
+      : null;
+    const heading = resolveStableHeading({
+      lat: activeLocation.lat,
+      lng: activeLocation.lng,
+      heading: activeLocation.heading ?? movementBearing,
+      speedMps: activeLocation.speedMps,
+    }, lastValidHeadingRef.current, 5 / 3.6);
+    lastHeadingPositionRef.current = { lat: activeLocation.lat, lng: activeLocation.lng };
     if (heading !== null) lastValidHeadingRef.current = heading;
     return heading;
   }, [activeLocation]);
@@ -262,6 +282,9 @@ function AppInner() {
     }
     return result;
   }, [intersections, groundTruthLayouts]);
+  const forwardDiscoveryCandidates = useMemo(() => activeLocation
+    ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings, { includeUnmatchedApproaches: true })
+    : [], [activeLocation, stableHeading, intersections, groundTruthBearings]);
   const forwardCandidates = useMemo(() => activeLocation
     ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings)
     : [], [activeLocation, stableHeading, intersections, groundTruthBearings]);
@@ -283,15 +306,18 @@ function AppInner() {
       }).catch(() => setSignalStatus((current) => ({ ...current, [id]: "error" })));
     }
   }, [viewMode, mapViewOpen, pedestrianCandidates, signalStatus]);
-  const selectedForwardCandidate = useMemo(() => {
-    const ranked = [...forwardCandidates];
-    for (let i = 0; i < manualNextOffset && ranked.length > 1; i += 1) ranked.push(ranked.shift()!);
-    return selectIntersectionWithHysteresis(ranked, selectionMemoryRef.current);
-  }, [forwardCandidates, manualNextOffset]);
-  const nextForwardCandidate = useMemo(() => {
-    if (!selectedForwardCandidate) return null;
-    return forwardCandidates.find((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId) ?? null;
+  const selectedForwardCandidate = useMemo(() => selectIntersectionWithHysteresis(
+    forwardCandidates,
+    selectionMemoryRef.current,
+    activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : undefined,
+    stableHeading,
+  ), [forwardCandidates, activeLocation, stableHeading]);
+  const forwardRoute = useMemo(() => {
+    if (!selectedForwardCandidate) return [];
+    return [selectedForwardCandidate, ...forwardCandidates.filter((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId)].slice(0, 3);
   }, [forwardCandidates, selectedForwardCandidate]);
+  const forwardRouteIds = useMemo(() => forwardRoute.map((candidate) => candidate.intersection.crsrdId), [forwardRoute]);
+
   useEffect(() => {
     if (viewMode !== "driver" || !selectedForwardCandidate) return;
     const id = selectedForwardCandidate.intersection.crsrdId;
@@ -299,27 +325,62 @@ function AppInner() {
     setSheetOpen(false);
   }, [viewMode, selectedForwardCandidate?.intersection.crsrdId]);
   useEffect(() => {
-    const ids = forwardCandidates.slice(0, 3).map((candidate) => candidate.intersection.crsrdId);
-    const missing = ids.filter((id) => !groundTruthLayouts[id]);
+    const ids = forwardDiscoveryCandidates.slice(0, 10).map((candidate) => candidate.intersection.crsrdId);
+    const missing = ids.filter((id) => !groundTruthLayouts[id] && !groundTruthRequestRef.current.has(id));
     if (!missing.length) return;
-    const controller = new AbortController();
+    const requestedRegion = regionId;
+    missing.forEach((id) => groundTruthRequestRef.current.add(id));
     void Promise.all(missing.map(async (id) => {
       try {
-        const response = await fetch(`/api/ground-truth/${encodeURIComponent(id)}`, { cache: "no-store", signal: controller.signal });
+        const response = await fetch(`/api/ground-truth/${encodeURIComponent(id)}`, { cache: "no-store" });
         if (!response.ok) return null;
         const layout = await response.json() as ManualIntersectionLayout;
         return layout?.intersectionId === id ? [id, layout] as const : null;
       } catch { return null; }
     })).then((results) => {
-      if (controller.signal.aborted) return;
+      if (requestedRegion !== currentRegionIdRef.current) return;
       setGroundTruthLayouts((current) => {
         const next = { ...current };
         for (const result of results) if (result) next[result[0]] = result[1];
         return next;
       });
     });
-    return () => controller.abort();
-  }, [forwardCandidates, groundTruthLayouts]);
+  }, [forwardDiscoveryCandidates, groundTruthLayouts, regionId]);
+  useEffect(() => {
+    if (viewMode !== "driver" || mapViewOpen) return;
+    const targets = forwardRoute.slice(1).filter((candidate) => {
+      const id = candidate.intersection.crsrdId;
+      return !signalRouteRequestRef.current.has(id) && signalStatus[id] !== "loading" && signalStatus[id] !== "success" && signalStatus[id] !== "empty" && signalStatus[id] !== "error";
+    });
+    if (!targets.length) return;
+    for (const candidate of targets) {
+      const id = candidate.intersection.crsrdId;
+      signalRouteRequestRef.current.add(id);
+      setSignalStatus((current) => ({ ...current, [id]: "loading" }));
+      const requestedRegion = regionId;
+      void fetchSelectedIntersectionSignals(id).then((result) => {
+        if (requestedRegion !== currentRegionIdRef.current) return;
+        if (result.status === "success" && result.signals.length > 0) {
+          const receivedAt = Date.now();
+          signalDataRef.current.set(id, result.signals);
+          signalReceivedAtRef.current.set(id, receivedAt);
+          setIntersections((current) => current.map((item) => item.crsrdId === id ? { ...item, signals: result.signals } : item));
+        } else {
+          signalDataRef.current.delete(id);
+          signalReceivedAtRef.current.delete(id);
+          setIntersections((current) => current.map((item) => item.crsrdId === id ? { ...item, signals: [] } : item));
+        }
+        setSignalStatus((current) => ({ ...current, [id]: result.status }));
+      }).catch(() => {
+        if (requestedRegion !== currentRegionIdRef.current) return;
+        signalDataRef.current.delete(id);
+        signalReceivedAtRef.current.delete(id);
+        setIntersections((current) => current.map((item) => item.crsrdId === id ? { ...item, signals: [] } : item));
+        setSignalStatus((current) => ({ ...current, [id]: "error" }));
+      }).finally(() => signalRouteRequestRef.current.delete(id));
+    }
+  }, [viewMode, mapViewOpen, forwardRoute]);
+
   const selectedIntersection = useMemo(() => {
     if (!selectedId) return null;
     const intersection = intersections.find((item) => item.crsrdId === selectedId) ?? searchIntersections.find((item) => item.crsrdId === selectedId) ?? null;
@@ -361,10 +422,10 @@ function AppInner() {
             <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
           <main className="absolute inset-x-0 bottom-0 top-14 flex flex-col items-center justify-center overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
-            {viewMode === "driver" ? <DriverSignalCard intersection={selectedForwardCandidate?.intersection ?? null} approachDirection={selectedForwardCandidate?.matchedApproachDirection ?? null} nextIntersection={nextForwardCandidate?.intersection ?? null} receivedAt={selectedForwardCandidate ? signalReceivedAtRef.current.get(selectedForwardCandidate.intersection.crsrdId) ?? null : null} now={countdownNow} onNext={() => { selectionMemoryRef.current.lockedIntersectionId = null; setManualNextOffset((value) => value + 1); }} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
+            {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
-          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap intersections={intersections} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} sheetOpen={sheetOpen} /></div>
+          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} sheetOpen={sheetOpen} /></div>
           <div className="absolute inset-x-0 top-0 z-[60] flex items-center justify-between gap-3 border-b border-border/20 bg-background/90 px-4 py-2 backdrop-blur">
             <div className="flex min-h-12 items-center gap-2"><button type="button" onClick={() => changeViewMode("driver")} className="min-h-12 rounded-xl px-3 text-sm font-bold">운전으로</button><button type="button" onClick={() => changeViewMode("pedestrian")} className="min-h-12 rounded-xl px-3 text-sm font-bold">보행으로</button></div>
             <button type="button" onClick={() => { setMapViewOpen(false); setSheetOpen(false); }} className="min-h-12 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground">집중 화면</button>
@@ -383,31 +444,53 @@ function AppInner() {
   );
 }
 
-function DriverSignalCard({ intersection, approachDirection, nextIntersection, receivedAt, now, onNext }: { intersection: Intersection | null; approachDirection: import("@/types/traffic").ApproachDirection | null; nextIntersection: Intersection | null; receivedAt: number | null; now: number; onNext: () => void }) {
-  const signals = intersection?.signals.filter((signal) => (approachDirection === null || signal.direction === approachDirection) && (signal.movement === "Straight" || signal.movement === "Left Turn")) ?? [];
+function DriverSignalCard({ route, receivedAtFor, now }: { route: IntersectionCandidate[]; receivedAtFor: (id: string) => number | null; now: number }) {
+  const current = route[0] ?? null;
+  const intersection = current?.intersection ?? null;
+  const approachDirection = current?.matchedApproachDirection ?? null;
+  const signals = intersection && approachDirection !== null ? intersection.signals.filter((signal) => signal.direction === approachDirection && (signal.movement === "Straight" || signal.movement === "Left Turn")) : [];
   const straight = signals.find((signal) => signal.movement === "Straight") ?? null;
   const left = signals.find((signal) => signal.movement === "Left Turn") ?? null;
   const intersectionName = intersection?.crsrdNm ?? null;
+  const receivedAt = intersection ? receivedAtFor(intersection.crsrdId) : null;
   const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
   const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
   if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto w-full max-w-xl rounded-3xl border border-border/30 bg-card p-6 text-center"><h1 className="text-xl font-black">교차로 확인 중</h1><p className="mt-2 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p></section>;
-  const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>) => {
+  const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>, compact = false) => {
     const live = toCompactLiveSignalSnapshot(item);
     const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
     const tileStatus = item.status === "live" && seconds !== null ? "live" : item.status === "stale" ? "stale" : "unavailable";
     const color = tileStatus !== "live" ? "bg-muted" : live.phaseColor === "green" ? "bg-signal-green" : live.phaseColor === "yellow" ? "bg-signal-yellow" : live.phaseColor === "red" ? "bg-signal-red" : "bg-muted";
     const textColor = tileStatus !== "live" ? "text-muted-foreground" : live.phaseColor === "green" ? "text-signal-green" : live.phaseColor === "yellow" ? "text-signal-yellow" : live.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
-    return <div className="flex min-h-44 min-w-0 flex-col justify-between rounded-3xl border border-border/30 bg-card p-4 shadow-sm sm:min-h-52 sm:p-6">
-      <div className="flex items-center gap-2"><span className={cn("size-4 shrink-0 rounded-full", color)} /><span className="text-base font-extrabold">{label}</span></div>
-      <div className={cn("text-center text-5xl font-black tabular-nums tracking-tight sm:text-7xl", textColor)}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className="ml-1 text-xl">초</span>}</div>
-      <p className="text-center text-sm font-bold text-muted-foreground">{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "갱신 끊김" : "--"}</p>
+    return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-44 rounded-3xl p-4 shadow-sm sm:min-h-52 sm:p-6")}>
+      <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", color)} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
+      <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
+      <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "갱신 끊김" : "--"}</p>
     </div>;
+  };
+  const routeSignalSummary = (candidate: IntersectionCandidate) => {
+    const item = candidate.intersection;
+    const itemReceivedAt = receivedAtFor(item.crsrdId);
+    const approachSignals = item.signals.filter((signal) => signal.direction === candidate.matchedApproachDirection && (signal.movement === "Straight" || signal.movement === "Left Turn"));
+    const summary = (movement: "Straight" | "Left Turn") => {
+      const signal = approachSignals.find((entry) => entry.movement === movement) ?? null;
+      const snapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName: item.crsrdNm, signal, receivedAt: itemReceivedAt, now });
+      const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
+      const color = snapshot.status !== "live" ? "text-muted-foreground" : snapshot.phaseColor === "green" ? "text-signal-green" : snapshot.phaseColor === "yellow" ? "text-signal-yellow" : snapshot.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
+      const label = movement === "Straight" ? "직진" : "좌회전";
+      return <span className="whitespace-nowrap text-[11px] font-bold">{label} <span className={cn("tabular-nums", color)}>{snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "갱신 끊김" : "--"}</span></span>;
+    };
+    return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
   return <section aria-label="운전 집중 신호 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
     <div className="grid grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
-    <div className="min-w-0"><h1 className="truncate text-xl font-black tracking-tight">{intersectionName ?? "교차로 확인 중"}</h1><p className="mt-1 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p></div>
-    <p className="truncate text-sm font-bold text-muted-foreground">다음 · {nextIntersection?.crsrdNm ?? "확인 중"}</p>
-    <button type="button" onClick={onNext} disabled={!nextIntersection} className="min-h-12 w-full rounded-2xl bg-primary px-5 text-base font-extrabold text-primary-foreground disabled:opacity-40">다음 교차로</button>
+    <div className="min-w-0"><h1 className="truncate text-xl font-black tracking-tight">{intersectionName}</h1><p className="mt-1 text-xs font-semibold text-muted-foreground">실제 신호 우선 · 조작 금지</p></div>
+    <div className="space-y-2">
+      {route.slice(1, 3).map((candidate, index) => <div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-muted/30 px-3 py-3">
+        <div className="min-w-0"><p className="text-[10px] font-extrabold text-muted-foreground">{index === 0 ? "2순위 · 다음" : "3순위 · 다다음"}</p><p className="truncate text-sm font-bold">{candidate.intersection.crsrdNm}</p></div>
+        {routeSignalSummary(candidate)}
+      </div>)}
+    </div>
   </section>;
 }
 

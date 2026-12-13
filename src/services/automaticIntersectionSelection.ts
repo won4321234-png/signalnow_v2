@@ -1,4 +1,4 @@
-import type { Intersection } from "@/types/traffic";
+import type { ApproachDirection, Intersection } from "@/types/traffic";
 
 export interface GeoPoint { lat: number; lng: number; }
 export interface HeadingSample extends GeoPoint { heading: number | null; speedMps: number; }
@@ -7,24 +7,38 @@ export interface IntersectionCandidate {
   distanceMeters: number;
   bearingDegrees: number;
   headingDeltaDegrees: number;
+  crossTrackDistanceMeters: number;
+  alongTrackDistanceMeters: number;
   isGroundTruthApproachMatch: boolean;
-  matchedApproachDirection: import("@/types/traffic").ApproachDirection | null;
+  matchedApproachDirection: ApproachDirection | null;
 }
-export interface SelectionMemory { lockedIntersectionId: string | null; }
+export interface SelectionMemory {
+  lockedIntersectionId: string | null;
+  lockedCandidate?: IntersectionCandidate | null;
+  lastUserPosition?: GeoPoint | null;
+}
 export interface SelectionOptions {
   forwardConeDegrees?: number;
   acquireDistanceMeters?: number;
   releaseDistanceMeters?: number;
+  maxCrossTrackDistanceMeters?: number;
+  approachMatchDegrees?: number;
+  passedCenterDistanceMeters?: number;
+  includeUnmatchedApproaches?: boolean;
 }
 
-const radians = (degrees: number) => degrees * Math.PI / 180;
-const degrees = (radiansValue: number) => (radiansValue * 180 / Math.PI + 360) % 360;
+const radians = (value: number) => value * Math.PI / 180;
+const degrees = (value: number) => (value * 180 / Math.PI + 360) % 360;
+const COMPASS_BEARINGS: Record<ApproachDirection, number> = {
+  North: 0, NorthEast: 45, East: 90, SouthEast: 135,
+  South: 180, SouthWest: 225, West: 270, NorthWest: 315,
+};
 
 export function distanceBetweenMeters(a: GeoPoint, b: GeoPoint): number {
   const dLat = radians(b.lat - a.lat);
   const dLng = radians(b.lng - a.lng);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(radians(a.lat)) * Math.cos(radians(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 6_371_000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
 }
 
 export function bearingBetweenDegrees(a: GeoPoint, b: GeoPoint): number {
@@ -38,58 +52,129 @@ export function angularDifferenceDegrees(a: number, b: number): number {
   return Math.abs(((a - b + 540) % 360) - 180);
 }
 
-/** Retains the last trustworthy heading while stopped or moving too slowly for GPS course to be stable. */
-export function resolveStableHeading(sample: HeadingSample, previousHeading: number | null, minimumSpeedMps = 2.2): number | null {
+/** Under 5 km/h, keep the last trustworthy travel vector unchanged. */
+export function resolveStableHeading(sample: HeadingSample, previousHeading: number | null, minimumSpeedMps = 5 / 3.6): number | null {
   if (sample.speedMps >= minimumSpeedMps && sample.heading !== null && Number.isFinite(sample.heading)) return (sample.heading + 360) % 360;
   return previousHeading;
 }
 
+type ApproachBearing = { direction: ApproachDirection; bearing: number };
+
+function matchApproach(
+  intersection: Intersection,
+  heading: number,
+  groundTruthApproaches: ApproachBearing[],
+  tolerance: number,
+): { direction: ApproachDirection; delta: number; groundTruth: boolean } | null {
+  const groundTruthMatches = groundTruthApproaches
+    // Ground Truth road bearings point outward from the junction; invert to get inbound travel.
+    .map((approach) => ({ ...approach, inboundBearing: (approach.bearing + 180) % 360, delta: angularDifferenceDegrees(heading, (approach.bearing + 180) % 360) }))
+    .filter((approach) => approach.delta <= tolerance)
+    .sort((a, b) => a.delta - b.delta);
+  if (groundTruthMatches.length) return { direction: groundTruthMatches[0].direction, delta: groundTruthMatches[0].delta, groundTruth: true };
+
+  const signalDirections = [...new Set(intersection.signals.map((signal) => signal.direction))];
+  const signalMatches = signalDirections
+    .map((direction) => ({ direction, inboundBearing: (COMPASS_BEARINGS[direction] + 180) % 360, delta: angularDifferenceDegrees(heading, (COMPASS_BEARINGS[direction] + 180) % 360) }))
+    .filter((approach) => approach.delta <= tolerance)
+    .sort((a, b) => a.delta - b.delta);
+  return signalMatches.length ? { direction: signalMatches[0].direction, delta: signalMatches[0].delta, groundTruth: false } : null;
+}
+
+/**
+ * Three-stage route extraction:
+ * 1) signed cross-track corridor (20 m by default),
+ * 2) inbound approach bearing match (±25° by default),
+ * 3) distance ordering for the forward route.
+ */
 export function rankForwardIntersections(
   user: GeoPoint,
   heading: number | null,
   intersections: Intersection[],
-  groundTruthApproachBearings: ReadonlyMap<string, Array<{ direction: import("@/types/traffic").ApproachDirection; bearing: number }>> = new Map(),
+  groundTruthApproachBearings: ReadonlyMap<string, ApproachBearing[]> = new Map(),
   options: SelectionOptions = {},
 ): IntersectionCandidate[] {
-  const cone = options.forwardConeDegrees ?? 40;
-  const candidates = intersections.map((intersection) => {
+  const maxCrossTrack = options.maxCrossTrackDistanceMeters ?? 20;
+  const approachTolerance = options.approachMatchDegrees ?? 25;
+  const maxDistance = options.releaseDistanceMeters ?? 900;
+
+  // A stopped first fix has no travel vector: expose only the nearest nearby candidate temporarily.
+  if (heading === null || !Number.isFinite(heading)) {
+    const nearest = intersections.map((intersection) => {
+      const target = { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot };
+      const distanceMeters = distanceBetweenMeters(user, target);
+      return {
+        intersection, distanceMeters, bearingDegrees: bearingBetweenDegrees(user, target),
+        headingDeltaDegrees: 180, crossTrackDistanceMeters: distanceMeters,
+        alongTrackDistanceMeters: 0, isGroundTruthApproachMatch: false,
+        matchedApproachDirection: null,
+      };
+    }).filter((candidate) => candidate.distanceMeters <= (options.acquireDistanceMeters ?? 500))
+      .sort((a, b) => a.distanceMeters - b.distanceMeters);
+    return nearest.slice(0, 1);
+  }
+
+  return intersections.flatMap((intersection) => {
     const target = { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot };
     const distanceMeters = distanceBetweenMeters(user, target);
+    if (distanceMeters > maxDistance) return [];
     const bearingDegrees = bearingBetweenDegrees(user, target);
-    const headingDeltaDegrees = heading === null ? 180 : angularDifferenceDegrees(heading, bearingDegrees);
-    const approaches = groundTruthApproachBearings.get(intersection.crsrdId) ?? [];
-    const matchedApproach = heading === null ? undefined : approaches
-      .map((approach) => ({ ...approach, delta: angularDifferenceDegrees(heading, approach.bearing) }))
-      .filter((approach) => approach.delta <= cone)
-      .sort((a, b) => a.delta - b.delta)[0];
-    return { intersection, distanceMeters, bearingDegrees, headingDeltaDegrees, isGroundTruthApproachMatch: Boolean(matchedApproach), matchedApproachDirection: matchedApproach?.direction ?? null };
-  });
-  return candidates
-    .filter((candidate) => candidate.distanceMeters <= (options.releaseDistanceMeters ?? 900))
-    .sort((a, b) => {
-      const aForward = heading === null || a.headingDeltaDegrees <= cone;
-      const bForward = heading === null || b.headingDeltaDegrees <= cone;
-      if (aForward !== bForward) return aForward ? -1 : 1;
-      if (a.isGroundTruthApproachMatch !== b.isGroundTruthApproachMatch) return a.isGroundTruthApproachMatch ? -1 : 1;
-      const aScore = a.distanceMeters + (heading === null ? 0 : a.headingDeltaDegrees * 8);
-      const bScore = b.distanceMeters + (heading === null ? 0 : b.headingDeltaDegrees * 8);
-      return aScore - bScore;
-    });
+    const deltaRadians = radians(angularDifferenceSigned(heading, bearingDegrees));
+    const alongTrackDistanceMeters = distanceMeters * Math.cos(deltaRadians);
+    const crossTrackDistanceMeters = Math.abs(distanceMeters * Math.sin(deltaRadians));
+    // Do not admit a junction already behind the vehicle into the forward route.
+    if (alongTrackDistanceMeters < 0 || crossTrackDistanceMeters > maxCrossTrack) return [];
+    const matched = matchApproach(intersection, heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], approachTolerance);
+    if (!matched && !options.includeUnmatchedApproaches) return [];
+    return [{
+      intersection, distanceMeters, bearingDegrees,
+      headingDeltaDegrees: angularDifferenceDegrees(heading, bearingDegrees),
+      crossTrackDistanceMeters, alongTrackDistanceMeters,
+      isGroundTruthApproachMatch: matched?.groundTruth ?? false,
+      matchedApproachDirection: matched?.direction ?? null,
+    }];
+  }).sort((a, b) => a.distanceMeters - b.distanceMeters);
 }
 
-/** Keeps the current selection until it exits the wider release radius (hysteresis). */
+function angularDifferenceSigned(a: number, b: number): number {
+  return ((b - a + 540) % 360) - 180;
+}
+
+/** Keep a locked junction until it is at least 25 m behind the user's travel vector. */
 export function selectIntersectionWithHysteresis(
   candidates: IntersectionCandidate[],
   memory: SelectionMemory,
+  user?: GeoPoint,
+  heading: number | null = null,
   options: SelectionOptions = {},
 ): IntersectionCandidate | null {
-  const releaseDistance = options.releaseDistanceMeters ?? 900;
-  const acquireDistance = options.acquireDistanceMeters ?? 500;
-  const locked = memory.lockedIntersectionId
-    ? candidates.find((candidate) => candidate.intersection.crsrdId === memory.lockedIntersectionId && candidate.distanceMeters <= releaseDistance)
-    : undefined;
-  if (locked) return locked;
-  const next = candidates.find((candidate) => candidate.distanceMeters <= acquireDistance);
+  const locked = memory.lockedCandidate ?? candidates.find((candidate) => candidate.intersection.crsrdId === memory.lockedIntersectionId) ?? null;
+  if (locked && user && heading !== null) {
+    const target = { lat: locked.intersection.mapCtptIntLat, lng: locked.intersection.mapCtptIntLot };
+    const previousPosition = memory.lastUserPosition;
+    const previousAlongTrack = previousPosition
+      ? distanceBetweenMeters(previousPosition, target) * Math.cos(radians(((bearingBetweenDegrees(previousPosition, target) - heading + 540) % 360) - 180))
+      : null;
+    const currentAlongTrack = distanceBetweenMeters(user, target) * Math.cos(radians(((bearingBetweenDegrees(user, target) - heading + 540) % 360) - 180));
+    const crossedAndCleared = previousAlongTrack !== null
+      && previousAlongTrack > 0
+      && currentAlongTrack <= -(options.passedCenterDistanceMeters ?? 25);
+    memory.lastUserPosition = user;
+    if (!crossedAndCleared) {
+      const refreshed = candidates.find((candidate) => candidate.intersection.crsrdId === locked.intersection.crsrdId);
+      memory.lockedCandidate = refreshed ?? locked;
+      return memory.lockedCandidate;
+    }
+    memory.lockedIntersectionId = null;
+    memory.lockedCandidate = null;
+  } else if (locked && (!user || heading === null)) {
+    return locked;
+  }
+
+  if (heading === null) return candidates[0] ?? null;
+  const next = candidates.find((candidate) => candidate.distanceMeters <= (options.acquireDistanceMeters ?? 500)) ?? null;
   memory.lockedIntersectionId = next?.intersection.crsrdId ?? null;
-  return next ?? null;
+  memory.lockedCandidate = next;
+  memory.lastUserPosition = user ?? null;
+  return next;
 }
