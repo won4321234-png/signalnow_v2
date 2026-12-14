@@ -208,6 +208,24 @@ export function projectIntersectionsOntoRoute(
     cumulative += length;
   }
   if (!segments.length) return [];
+  // Determine current progress on the old route so intersections already passed
+  // cannot remain the first-ranked candidate until the next 15 s route refresh.
+  let userRouteProgress = 0;
+  let nearestUserCrossTrack = Number.POSITIVE_INFINITY;
+  for (const segment of segments) {
+    const meanLat = radians((segment.a.lat + segment.b.lat + user.lat) / 3);
+    const mx = 111_320 * Math.max(0.01, Math.cos(meanLat)), my = 111_320;
+    const bx = (segment.b.lng - segment.a.lng) * mx, by = (segment.b.lat - segment.a.lat) * my;
+    const px = (user.lng - segment.a.lng) * mx, py = (user.lat - segment.a.lat) * my;
+    const denominator = bx * bx + by * by;
+    if (denominator <= 0) continue;
+    const t = Math.max(0, Math.min(1, (px * bx + py * by) / denominator));
+    const crossTrack = Math.hypot(px - t * bx, py - t * by);
+    if (crossTrack < nearestUserCrossTrack) {
+      nearestUserCrossTrack = crossTrack;
+      userRouteProgress = segment.start + t * segment.length;
+    }
+  }
   const candidates: RouteIntersectionCandidate[] = [];
   for (const intersection of intersections) {
     const target = { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot };
@@ -223,7 +241,7 @@ export function projectIntersectionsOntoRoute(
       const crossTrack = Math.hypot(px - t * bx, py - t * by);
       if (!best || crossTrack < best.crossTrack) best = { crossTrack, routeDistance: segment.start + t * segment.length, heading: segment.heading };
     }
-    if (!best || best.crossTrack > maxCrossTrackMeters) continue;
+    if (!best || best.crossTrack > maxCrossTrackMeters || best.routeDistance < userRouteProgress - 10) continue;
     const matched = matchApproach(intersection, best.heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], 35);
     const distanceMeters = distanceBetweenMeters(user, target);
     candidates.push({
