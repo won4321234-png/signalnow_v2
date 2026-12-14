@@ -12,9 +12,9 @@ import {
   SIGNAL_SOFT_BG_CLASS,
   SIGNAL_TEXT_CLASS,
   phaseColor,
-remove phase progress import  type SignalColor,
+ type SignalColor,
 } from "@/lib/signal";
-remove prediction importimport type { ApproachDirection, MovementType, TrafficSignal, ViewMode } from "@/types/traffic";
+import type { ApproachDirection, MovementType, TrafficSignal, ViewMode } from "@/types/traffic";
 
 const MOVEMENT_ICON_MAP: Record<(typeof MOVEMENT_ICONS)[MovementType], LucideIcon> = {
   ArrowUp,
