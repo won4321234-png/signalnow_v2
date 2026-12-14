@@ -183,7 +183,6 @@ function extractDirectionalSignals(record: KlidSignalRecord): TrafficSignal[] {
         movement,
         state: data.state,
         remainingSeconds: data.remainingSeconds,
-        cycleSeconds: 60,
       });
     }
   }

@@ -124,10 +124,8 @@ function remaining(
   now: number,
 ) {
   if (!signal || signal.remainingSeconds == null) return undefined;
-  return Math.max(
-    0,
-    signal.remainingSeconds - Math.max(0, now - receivedAt) / 1000,
-  );
+  const remaining = signal.remainingSeconds - Math.max(0, now - receivedAt) / 1000;
+  return remaining > 0 ? remaining : undefined;
 }
 
 function formatDistance(distance: number) {
@@ -286,24 +284,26 @@ function SignalTimeline({
     : undefined;
   const seconds = remaining(signal, item.receivedAt, now);
   const color = signalColor(signal);
-  const cycle = Math.max(1, signal?.cycleSeconds ?? 60);
+  const cycle = signal?.cycleSeconds;
   const activeRatio =
-    seconds == null ? 0 : Math.min(1, Math.max(0.04, seconds / cycle));
+    seconds == null || cycle === undefined || cycle <= 0
+      ? 0
+      : Math.min(1, Math.max(0.04, seconds / cycle));
   const lineBottom = Math.min(94, Math.max(8, 8 + activeRatio * 84));
 
   return (
     <div className="sn-signal-column">
-      <div className="sn-signal-stack" aria-label={signal ? `현재 ${color} 신호, ${Math.ceil(seconds ?? 0)}초` : "신호 데이터 없음"}>
+      <div className="sn-signal-stack" aria-label={signal && seconds != null ? `현재 ${color} 신호, ${Math.ceil(seconds)}초` : signal ? "신호 확인 중" : "신호 데이터 없음"}>
         <div className="sn-phase sn-phase-red" />
         <div className="sn-phase sn-phase-yellow" />
         <div className="sn-phase sn-phase-green" />
-        {signal && (
+        {signal && cycle !== undefined && cycle > 0 && (
           <div
             className={`sn-phase-current sn-phase-current-${color}`}
             style={{ height: Math.max(7, activeRatio * 100) + "%" }}
           />
         )}
-        {signal && (
+        {signal && cycle !== undefined && cycle > 0 && (
           <div className="sn-arrival-line" style={{ bottom: lineBottom + "%" }} />
         )}
       </div>

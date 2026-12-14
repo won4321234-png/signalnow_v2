@@ -19,9 +19,9 @@ function signal(
   movement: TrafficSignal["movement"],
   state: TrafficSignal["state"],
   remainingSeconds: number,
-  cycleSeconds: number
+  _cycleSeconds?: number
 ): TrafficSignal {
-  return { direction, movement, state, remainingSeconds, cycleSeconds };
+  return { direction, movement, state, remainingSeconds };
 }
 
 export const MOCK_INTERSECTIONS: Intersection[] = [
