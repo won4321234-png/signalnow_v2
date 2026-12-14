@@ -37,7 +37,6 @@ export interface TrafficSignal {
   movement: MovementType;
   state: SignalPhaseState;
   remainingSeconds?: number;
-  cycleSeconds?: number;
 }
 
 export interface Intersection {

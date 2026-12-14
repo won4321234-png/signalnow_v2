@@ -12,11 +12,9 @@ import {
   SIGNAL_SOFT_BG_CLASS,
   SIGNAL_TEXT_CLASS,
   phaseColor,
-  phaseProgress,
-  type SignalColor,
+remove phase progress import  type SignalColor,
 } from "@/lib/signal";
-import { predictNextSignalPhase } from "@/services/signalPredictionService";
-import type { ApproachDirection, MovementType, TrafficSignal, ViewMode } from "@/types/traffic";
+remove prediction importimport type { ApproachDirection, MovementType, TrafficSignal, ViewMode } from "@/types/traffic";
 
 const MOVEMENT_ICON_MAP: Record<(typeof MOVEMENT_ICONS)[MovementType], LucideIcon> = {
   ArrowUp,
@@ -61,12 +59,6 @@ function SignalInterpretation({ signals, viewMode }: { signals: TrafficSignal[];
   const seconds = preferred.remainingSeconds === undefined ? null : Math.max(0, Math.floor(preferred.remainingSeconds));
   const active = preferred.state === "protected-Movement-Allowed";
   const color = phaseColor(preferred.state);
-  const prediction = viewMode === "driver" ? predictNextSignalPhase(preferred) : null;
-  const predictedLabel = prediction?.predictedNextState === "protected-clearance"
-    ? "황색 전환"
-    : prediction?.predictedNextState === "stop-And-Remain"
-      ? "적색 전환"
-      : null;
 
   return (
     <div className="rounded-2xl border border-border/20 bg-muted/30 p-4" role="status" aria-live="polite">
@@ -81,17 +73,9 @@ function SignalInterpretation({ signals, viewMode }: { signals: TrafficSignal[];
           </div>
           <p className="mt-1 text-base font-extrabold tracking-tight text-foreground">{interpretation.title}</p>
           <p className="mt-1 text-xs font-medium leading-5 text-muted-foreground">{interpretation.detail}</p>
-          {prediction?.available && predictedLabel && prediction.predictedChangeInSeconds !== undefined && (
-            <div className="mt-3 rounded-xl border border-border/20 bg-background/70 px-3 py-2">
-              <p className="text-[11px] font-bold text-foreground">다음 신호 <span className="text-muted-foreground">예상</span></p>
-              <p className="mt-0.5 text-xs font-semibold text-muted-foreground">약 {prediction.predictedChangeInSeconds}초 후 {predictedLabel}</p>
-              <p className="mt-1 text-[10px] font-medium text-muted-foreground/70">현재 단계와 잔여시간을 기준으로 한 전환 예상입니다.</p>
-            </div>
-          )}
           <p className="mt-2 text-[11px] font-medium text-muted-foreground/80">{MOVEMENT_LABELS_KO[preferred.movement]} · {DIRECTION_LABELS_KO[preferred.direction]}</p>
         </div>
       </div>
-      {seconds !== null && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted/60"><div className={cn("h-full rounded-full transition-all duration-500 ease-linear", SIGNAL_BG_CLASS[color])} style={{ width: `${Math.min(100, Math.max(0, (seconds / Math.max(1, preferred.cycleSeconds)) * 100))}%` }} /></div>}
       {!active && viewMode === "pedestrian" && <p className="mt-2 text-[10px] font-medium text-muted-foreground">실제 보행신호 데이터 기준 안내이며 현장 상황과 차이가 있을 수 있습니다.</p>}
     </div>
   );
