@@ -99,6 +99,7 @@ function AppInner() {
   const signalRouteRequestRef = useRef<Set<string>>(new Set());
   const liveRoadRouteRef = useRef<{ points: DriveRoutePoint[]; fetchedAt: number; origin: GeoCoords } | null>(null);
   const liveRoadRouteRequestRef = useRef(false);
+  const liveRoadRouteAttemptAtRef = useRef(0);
   const liveRoadRouteSequenceRef = useRef(0);
   // In-flight requests prevent overlap; resolved IDs cache both layouts and null/failures for this session.
   const groundTruthRequestRef = useRef<Set<string>>(new Set());
@@ -118,6 +119,7 @@ function AppInner() {
     liveRoadRouteRef.current = null;
     liveRoadRouteSequenceRef.current += 1;
     liveRoadRouteRequestRef.current = false;
+    liveRoadRouteAttemptAtRef.current = 0;
     groundTruthRequestRef.current.clear();
     groundTruthResolvedRef.current.clear();
     simDatasetLoadedRef.current = false;
@@ -357,9 +359,14 @@ function AppInner() {
     const now = Date.now();
     const previous = liveRoadRouteRef.current;
     const deviationMeters = previous ? distanceToPolylineMeters(activeLocation, previous.points) : Number.POSITIVE_INFINITY;
-    const dueByTime = !previous || now - previous.fetchedAt >= 15_000;
+    const dueByTime = now - liveRoadRouteAttemptAtRef.current >= 15_000;
     const deviated = Boolean(previous && deviationMeters > 35);
     if ((!dueByTime && !deviated) || liveRoadRouteRequestRef.current) return;
+    if (deviated) {
+      liveRoadRouteRef.current = null;
+      setRoadRouteRevision((value) => value + 1);
+    }
+    liveRoadRouteAttemptAtRef.current = now;
 
     const bearing = stableHeading * Math.PI / 180;
     const angularDistance = 1_500 / 6_371_000;
@@ -417,11 +424,15 @@ function AppInner() {
   const forwardRouteIds = useMemo(() => forwardRoute.map((candidate) => candidate.intersection.crsrdId), [forwardRoute]);
 
   useEffect(() => {
-    if (viewMode !== "driver" || !selectedForwardCandidate) return;
+    if (viewMode !== "driver" || sheetOpen) return;
+    if (!selectedForwardCandidate) {
+      setSelectedId((current) => current === null ? current : null);
+      return;
+    }
     const id = selectedForwardCandidate.intersection.crsrdId;
     setSelectedId((current) => current === id ? current : id);
     setSheetOpen(false);
-  }, [viewMode, selectedForwardCandidate?.intersection.crsrdId]);
+  }, [viewMode, sheetOpen, selectedForwardCandidate?.intersection.crsrdId]);
   useEffect(() => {
     // Ground Truth is only a calibration aid: query the three highest-priority
     // forward candidates, never the wider discovery list on every 200 ms tick.
