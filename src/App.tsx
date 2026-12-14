@@ -642,12 +642,12 @@ function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersecti
       const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
       const actual = sourceSignals.filter((signal) => signal.movement === "Pedestrian");
       const signal = actual[0];
-      const isEstimated = false;
-      const status = signal ? signal.state === "protected-Movement-Allowed" ? "보행 신호" : signal.state === "protected-clearance" ? "보행 종료 단계" : "대기" : "신호 확인 중";
-      const seconds = signal?.remainingSeconds;
-      const color = signal?.state === "protected-Movement-Allowed" ? "text-signal-green" : signal?.state === "protected-clearance" ? "text-signal-yellow" : signal ? "text-signal-red" : "text-muted-foreground";
+      const expired = Boolean(signal && signal.remainingSeconds !== undefined && receivedAt !== null && now >= receivedAt + signal.remainingSeconds * 1000);
+      const status = expired || !signal ? "신호 확인 중" : signal.state === "protected-Movement-Allowed" ? "보행 신호" : signal.state === "protected-clearance" ? "보행 종료 단계" : "대기";
+      const seconds = expired ? undefined : signal?.remainingSeconds;
+      const color = expired || !signal ? "text-muted-foreground" : signal.state === "protected-Movement-Allowed" ? "text-signal-green" : signal.state === "protected-clearance" ? "text-signal-yellow" : "text-signal-red";
       return <article key={intersection.crsrdId} className="rounded-3xl border border-border/30 bg-card p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-3"><h2 className="min-w-0 truncate text-lg font-black">{intersection.crsrdNm}</h2>{isEstimated && <span className="shrink-0 rounded-full bg-signal-yellow/15 px-3 py-1 text-xs font-extrabold text-signal-yellow">추정</span>}</div>
+        <div className="flex items-center justify-between gap-3"><h2 className="min-w-0 truncate text-lg font-black">{intersection.crsrdNm}</h2>{!signal && <span className="shrink-0 rounded-full bg-muted px-3 py-1 text-xs font-extrabold text-muted-foreground">확인 중</span>}</div>
         <div className={cn("mt-4 text-center text-4xl font-black tabular-nums", color)}>{seconds === undefined ? "--" : Math.max(0, Math.floor(seconds))}{seconds !== undefined && <span className="ml-1 text-base">초</span>}</div>
         <p className="mt-2 text-center text-sm font-bold">{status}</p>
         <p className="mt-2 text-center text-xs font-medium text-muted-foreground">{signal ? "KLID 실제 잔여시간 · 현장 표시를 우선 확인하세요." : "KLID 보행 신호 데이터 수신 대기 중입니다."}</p>
