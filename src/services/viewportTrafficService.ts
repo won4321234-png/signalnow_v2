@@ -115,6 +115,7 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
 }
 export function configureTrafficRegion(regionId: TrafficRegionId): void { if (activeRegionId === regionId) return; activeRegionId = regionId; activeQueryStdgCd = TRAFFIC_REGIONS[regionId].stdgCd; regionGeneration += 1; intersectionPageInFlight = null; pageCache.clear(); intersectionCache.clear(); viewportCache.clear(); signalCache.clear(); signalPromiseCache.clear(); signalPageCache.clear(); signalPagePromiseCache.clear(); signalMatchPageCache.clear(); signalTotalPages = 0; totalPages = 0; nextPage = 1; debugLog("traffic region changed", { regionId, stdgCd: activeQueryStdgCd }); }
 export function getTrafficRegion(): TrafficRegionId { return activeRegionId; }
+/** Geometry-only viewport loading. Live signal polling is exclusively keyed by a selected intersection or the first three forward-route intersections in App. */
 export async function loadIntersectionsForViewport(viewport: Viewport, options: IntersectionLoadOptions = {}): Promise<Intersection[]> {
   const isGroundTruthAdmin = window.location.pathname === "/admin/intersections" || window.location.pathname === "/intersection-editor";
   const { loadAll = isGroundTruthAdmin } = options;

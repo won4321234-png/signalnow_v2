@@ -55,7 +55,8 @@ export function createLiveSignalSnapshot(input: {
   const endAt = signal?.remainingSeconds !== undefined && Number.isFinite(signal.remainingSeconds) && signal.remainingSeconds >= 0 && receivedAt !== null
     ? receivedAt + signal.remainingSeconds * 1000
     : null;
-  const status: LiveSignalStatus = !validSignal ? "unavailable" : isFresh ? "live" : "stale";
+  const remainingExpired = endAt !== null && now >= endAt;
+  const status: LiveSignalStatus = !validSignal ? "unavailable" : isFresh && !remainingExpired ? "live" : "stale";
 
   return {
     mode: input.mode,

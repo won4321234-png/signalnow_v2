@@ -9,8 +9,7 @@ import { DEFAULT_TRAFFIC_REGION, TRAFFIC_REGIONS, type TrafficRegionId } from "@
 import type { DataStatus, Intersection, TrafficSignal, ViewMode } from "@/types/traffic";
 import { useCurrentLocation, type GeoCoords } from "@/hooks/useCurrentLocation";
 import type { ManualIntersectionLayout } from "@/types/intersectionLayout";
-import { bearingBetweenDegrees, distanceBetweenMeters, rankForwardIntersections, resolveStableHeading, selectIntersectionWithHysteresis, type IntersectionCandidate, type SelectionMemory } from "@/services/automaticIntersectionSelection";
-import { estimatePedestrianSignal } from "@/services/pedestrianSignalEstimationService";
+import { bearingBetweenDegrees, distanceBetweenMeters, distanceToPolylineMeters, rankForwardIntersections, projectIntersectionsOntoRoute, resolveStableHeading, selectIntersectionWithHysteresis, type IntersectionCandidate, type SelectionMemory } from "@/services/automaticIntersectionSelection";
 import { createLiveSignalSnapshot, toCompactLiveSignalSnapshot } from "@/services/liveSignalSnapshot";
 import { cn } from "@/lib/utils";
 import type { DriveScenarioId, DriveSimulationRoute, DriveSimulationState, DriveSimulationSample, DriveRoutePoint } from "@/services/driveSimulator";
@@ -45,6 +44,7 @@ function AppInner() {
   const simulatorEnabled = useMemo(() => { const query = new URLSearchParams(window.location.search); return query.get("sim") === "1" || query.get("debug") === "1"; }, []);
   const [simModule, setSimModule] = useState<typeof import("@/services/driveSimulator") | null>(null);
   const [simScenario, setSimScenario] = useState<DriveScenarioId>("continuous");
+  const [roadRouteRevision, setRoadRouteRevision] = useState(0);
   const [simRoute, setSimRoute] = useState<DriveSimulationRoute | null>(null);
   const simStateRef = useRef<DriveSimulationState | null>(null);
   const simRouteKeyRef = useRef("");
@@ -97,6 +97,9 @@ function AppInner() {
   const signalRefreshInFlightRef = useRef(false);
   const signalRefreshRetryRef = useRef<Map<string, SignalRefreshRetry>>(new Map());
   const signalRouteRequestRef = useRef<Set<string>>(new Set());
+  const liveRoadRouteRef = useRef<{ points: DriveRoutePoint[]; fetchedAt: number; origin: GeoCoords } | null>(null);
+  const liveRoadRouteRequestRef = useRef(false);
+  const liveRoadRouteSequenceRef = useRef(0);
   // In-flight requests prevent overlap; resolved IDs cache both layouts and null/failures for this session.
   const groundTruthRequestRef = useRef<Set<string>>(new Set());
   const groundTruthResolvedRef = useRef<Set<string>>(new Set());
@@ -112,6 +115,9 @@ function AppInner() {
     signalRefreshInFlightRef.current = false;
     signalRefreshRetryRef.current.clear();
     signalRouteRequestRef.current.clear();
+    liveRoadRouteRef.current = null;
+    liveRoadRouteSequenceRef.current += 1;
+    liveRoadRouteRequestRef.current = false;
     groundTruthRequestRef.current.clear();
     groundTruthResolvedRef.current.clear();
     simDatasetLoadedRef.current = false;
@@ -343,37 +349,71 @@ function AppInner() {
   const forwardDiscoveryCandidates = useMemo(() => activeLocation
     ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings, { includeUnmatchedApproaches: true })
     : [], [activeLocation, stableHeading, intersections, groundTruthBearings]);
-  const forwardCandidates = useMemo(() => activeLocation
-    ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, intersections, groundTruthBearings, simulatorEnabled ? { includeUnmatchedApproaches: true } : {})
-    : [], [activeLocation, stableHeading, intersections, groundTruthBearings, simulatorEnabled]);
+
+  // Live driving: ask Kakao for the actual road path to a point 1.5 km along the
+  // current heading. Refresh at 15 s intervals, or immediately after >35 m deviation.
+  useEffect(() => {
+    if (simulatorEnabled || viewMode !== "driver" || mapViewOpen || !activeLocation || stableHeading === null) return;
+    const now = Date.now();
+    const previous = liveRoadRouteRef.current;
+    const deviationMeters = previous ? distanceToPolylineMeters(activeLocation, previous.points) : Number.POSITIVE_INFINITY;
+    const dueByTime = !previous || now - previous.fetchedAt >= 15_000;
+    const deviated = Boolean(previous && deviationMeters > 35);
+    if ((!dueByTime && !deviated) || liveRoadRouteRequestRef.current) return;
+
+    const bearing = stableHeading * Math.PI / 180;
+    const angularDistance = 1_500 / 6_371_000;
+    const lat1 = activeLocation.lat * Math.PI / 180;
+    const lng1 = activeLocation.lng * Math.PI / 180;
+    const lat2 = Math.asin(Math.sin(lat1) * Math.cos(angularDistance) + Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing));
+    const lng2 = lng1 + Math.atan2(Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1), Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2));
+    const destination = { lat: lat2 * 180 / Math.PI, lng: ((lng2 * 180 / Math.PI + 540) % 360) - 180 };
+    const sequence = ++liveRoadRouteSequenceRef.current;
+    liveRoadRouteRequestRef.current = true;
+    const query = new URLSearchParams({
+      origin: `${activeLocation.lng},${activeLocation.lat}`,
+      destination: `${destination.lng},${destination.lat}`,
+    });
+    void fetch(`/api/directions?${query.toString()}`)
+      .then(async (response) => {
+        const payload = await response.json() as { points?: DriveRoutePoint[]; error?: string };
+        if (!response.ok || !Array.isArray(payload.points) || payload.points.length < 2) throw new Error(payload.error || "Kakao route unavailable");
+        if (sequence !== liveRoadRouteSequenceRef.current) return;
+        liveRoadRouteRef.current = { points: payload.points, fetchedAt: Date.now(), origin: activeLocation };
+        debugLog("live Kakao forward route updated", { pointCount: payload.points.length, deviationMeters, deviated });
+        setRoadRouteRevision((value) => value + 1);
+      })
+      .catch((error) => {
+        if (sequence === liveRoadRouteSequenceRef.current) debugLog("live Kakao forward route failed", { reason: error instanceof Error ? error.message : String(error) });
+      })
+      .finally(() => { if (sequence === liveRoadRouteSequenceRef.current) liveRoadRouteRequestRef.current = false; });
+  }, [simulatorEnabled, viewMode, mapViewOpen, activeLocation?.lat, activeLocation?.lng, stableHeading]);
+
+  const forwardCandidates = useMemo(() => {
+    if (simulatorEnabled) return rankForwardIntersections(
+      activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : { lat: region.center.lat, lng: region.center.lng },
+      stableHeading, intersections, groundTruthBearings, { includeUnmatchedApproaches: true },
+    );
+    const route = liveRoadRouteRef.current?.points ?? [];
+    if (!activeLocation || route.length < 2) return [];
+    return projectIntersectionsOntoRoute(route, { lat: activeLocation.lat, lng: activeLocation.lng }, intersections, groundTruthBearings);
+  }, [simulatorEnabled, activeLocation, stableHeading, intersections, groundTruthBearings, roadRouteRevision, region.center.lat, region.center.lng]);
   const pedestrianCandidates = useMemo(() => activeLocation ? [...intersections]
     .map((intersection) => ({ intersection, distance: distanceBetweenMeters({ lat: activeLocation.lat, lng: activeLocation.lng }, { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot }) }))
     .sort((a, b) => a.distance - b.distance).slice(0, 2).map(({ intersection }) => intersection) : [], [activeLocation, intersections]);
-  useEffect(() => {
-    if (viewMode !== "pedestrian" || mapViewOpen) return;
-    for (const intersection of pedestrianCandidates) {
-      const id = intersection.crsrdId;
-      if (signalStatus[id] === "loading" || signalStatus[id] === "success" || signalStatus[id] === "empty" || signalStatus[id] === "error") continue;
-      setSignalStatus((current) => ({ ...current, [id]: "loading" }));
-      void fetchSelectedIntersectionSignals(id).then((result) => {
-        const receivedAt = Date.now();
-        signalDataRef.current.set(id, result.signals);
-        signalReceivedAtRef.current.set(id, receivedAt);
-        setIntersections((current) => current.map((item) => item.crsrdId === id ? { ...item, signals: result.signals } : item));
-        setSignalStatus((current) => ({ ...current, [id]: result.status }));
-      }).catch(() => setSignalStatus((current) => ({ ...current, [id]: "error" })));
-    }
-  }, [viewMode, mapViewOpen, pedestrianCandidates, signalStatus]);
-  const selectedForwardCandidate = useMemo(() => selectIntersectionWithHysteresis(
-    forwardCandidates,
-    selectionMemoryRef.current,
-    activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : undefined,
-    stableHeading,
-  ), [forwardCandidates, activeLocation, stableHeading]);
-  const forwardRoute = useMemo(() => {
-    if (!selectedForwardCandidate) return [];
-    return [selectedForwardCandidate, ...forwardCandidates.filter((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId)].slice(0, 3);
-  }, [forwardCandidates, selectedForwardCandidate]);
+  const selectedForwardCandidate = useMemo(() => simulatorEnabled
+    ? selectIntersectionWithHysteresis(
+        forwardCandidates, selectionMemoryRef.current,
+        activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : undefined, stableHeading,
+      )
+    : forwardCandidates[0] ?? null,
+  [simulatorEnabled, forwardCandidates, activeLocation, stableHeading]);
+  const forwardRoute = useMemo(() => simulatorEnabled
+    ? selectedForwardCandidate
+      ? [selectedForwardCandidate, ...forwardCandidates.filter((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId)].slice(0, 3)
+      : []
+    : forwardCandidates.slice(0, 3),
+  [simulatorEnabled, forwardCandidates, selectedForwardCandidate]);
   const forwardRouteIds = useMemo(() => forwardRoute.map((candidate) => candidate.intersection.crsrdId), [forwardRoute]);
 
   useEffect(() => {
@@ -547,7 +587,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onOpenNext }: { route: In
     return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(8rem,21svh,11rem)] rounded-3xl p-3 shadow-sm sm:min-h-52 sm:p-6")}>
       <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", color)} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
       <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
-      <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "갱신 끊김" : "신호 데이터 미연동 교차로"}</p>
+      <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간 신호" : tileStatus === "stale" ? "신호 확인 중" : "신호 데이터 미연동 교차로"}</p>
     </div>;
   };
   const routeSignalSummary = (candidate: IntersectionCandidate) => {
@@ -560,7 +600,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onOpenNext }: { route: In
       const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
       const color = snapshot.status !== "live" ? "text-muted-foreground" : snapshot.phaseColor === "green" ? "text-signal-green" : snapshot.phaseColor === "yellow" ? "text-signal-yellow" : snapshot.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
       const label = movement === "Straight" ? "직진" : "좌회전";
-      return <span className="whitespace-nowrap text-[11px] font-bold">{label} <span className={cn("tabular-nums", color)}>{snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "갱신 끊김" : "미연동"}</span></span>;
+      return <span className="whitespace-nowrap text-[11px] font-bold">{label} <span className={cn("tabular-nums", color)}>{snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "신호 확인 중" : "미연동"}</span></span>;
     };
     return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
@@ -590,17 +630,16 @@ function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersecti
       const receivedAt = receivedAtFor(intersection.crsrdId);
       const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
       const actual = sourceSignals.filter((signal) => signal.movement === "Pedestrian");
-      const estimate = estimatePedestrianSignal(intersection.crsrdId, sourceSignals);
       const signal = actual[0];
-      const isEstimated = !signal;
-      const status = signal ? signal.state === "protected-Movement-Allowed" ? "보행 신호" : signal.state === "protected-clearance" ? "보행 종료 단계" : "대기" : estimate.available ? estimate.status === "walk" ? "보행 가능 시점 후보" : "대기" : "신호 확인 불가";
-      const seconds = signal?.remainingSeconds ?? estimate.estimatedChangeInSeconds;
+      const isEstimated = false;
+      const status = signal ? signal.state === "protected-Movement-Allowed" ? "보행 신호" : signal.state === "protected-clearance" ? "보행 종료 단계" : "대기" : "신호 확인 중";
+      const seconds = signal?.remainingSeconds;
       const color = signal?.state === "protected-Movement-Allowed" ? "text-signal-green" : signal?.state === "protected-clearance" ? "text-signal-yellow" : signal ? "text-signal-red" : "text-muted-foreground";
       return <article key={intersection.crsrdId} className="rounded-3xl border border-border/30 bg-card p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3"><h2 className="min-w-0 truncate text-lg font-black">{intersection.crsrdNm}</h2>{isEstimated && <span className="shrink-0 rounded-full bg-signal-yellow/15 px-3 py-1 text-xs font-extrabold text-signal-yellow">추정</span>}</div>
         <div className={cn("mt-4 text-center text-4xl font-black tabular-nums", color)}>{seconds === undefined ? "--" : Math.max(0, Math.floor(seconds))}{seconds !== undefined && <span className="ml-1 text-base">초</span>}</div>
         <p className="mt-2 text-center text-sm font-bold">{status}</p>
-        <p className="mt-2 text-center text-xs font-medium text-muted-foreground">{isEstimated ? "차량 신호 관측 기반 참고값이며 실제 보행신호가 아닙니다." : "실제 보행신호 데이터 · 현장 표시를 우선 확인하세요."}</p>
+        <p className="mt-2 text-center text-xs font-medium text-muted-foreground">{signal ? "KLID 실제 잔여시간 · 현장 표시를 우선 확인하세요." : "KLID 보행 신호 데이터 수신 대기 중입니다."}</p>
       </article>;
     })}
   </section>;

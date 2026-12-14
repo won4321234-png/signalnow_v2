@@ -60,7 +60,7 @@ export function resolveStableHeading(sample: HeadingSample, previousHeading: num
 
 type ApproachBearing = { direction: ApproachDirection; bearing: number };
 
-function matchApproach(
+export function matchApproach(
   intersection: Intersection,
   heading: number,
   groundTruthApproaches: ApproachBearing[],
@@ -183,4 +183,72 @@ export function selectIntersectionWithHysteresis(
   memory.lockedCandidate = next;
   memory.lastUserPosition = user ?? null;
   return next;
+}
+
+
+export interface RouteIntersectionCandidate extends IntersectionCandidate {
+  routeDistanceMeters: number;
+}
+
+/** Project junction centers onto Kakao road geometry and order them by route distance. */
+export function projectIntersectionsOntoRoute(
+  route: GeoPoint[],
+  user: GeoPoint,
+  intersections: Intersection[],
+  groundTruthApproachBearings: ReadonlyMap<string, ApproachBearing[]> = new Map(),
+  maxCrossTrackMeters = 32,
+): RouteIntersectionCandidate[] {
+  if (route.length < 2) return [];
+  const segments: Array<{ a: GeoPoint; b: GeoPoint; length: number; start: number; heading: number }> = [];
+  let cumulative = 0;
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i], b = route[i + 1], length = distanceBetweenMeters(a, b);
+    if (length < 0.5) continue;
+    segments.push({ a, b, length, start: cumulative, heading: bearingBetweenDegrees(a, b) });
+    cumulative += length;
+  }
+  if (!segments.length) return [];
+  const candidates: RouteIntersectionCandidate[] = [];
+  for (const intersection of intersections) {
+    const target = { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot };
+    let best: { crossTrack: number; routeDistance: number; heading: number } | null = null;
+    for (const segment of segments) {
+      const meanLat = radians((segment.a.lat + segment.b.lat + target.lat) / 3);
+      const mx = 111_320 * Math.max(0.01, Math.cos(meanLat)), my = 111_320;
+      const bx = (segment.b.lng - segment.a.lng) * mx, by = (segment.b.lat - segment.a.lat) * my;
+      const px = (target.lng - segment.a.lng) * mx, py = (target.lat - segment.a.lat) * my;
+      const denominator = bx * bx + by * by;
+      if (denominator <= 0) continue;
+      const t = Math.max(0, Math.min(1, (px * bx + py * by) / denominator));
+      const crossTrack = Math.hypot(px - t * bx, py - t * by);
+      if (!best || crossTrack < best.crossTrack) best = { crossTrack, routeDistance: segment.start + t * segment.length, heading: segment.heading };
+    }
+    if (!best || best.crossTrack > maxCrossTrackMeters) continue;
+    const matched = matchApproach(intersection, best.heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], 35);
+    const distanceMeters = distanceBetweenMeters(user, target);
+    candidates.push({
+      intersection, distanceMeters, bearingDegrees: bearingBetweenDegrees(user, target),
+      headingDeltaDegrees: angularDifferenceDegrees(best.heading, bearingBetweenDegrees(user, target)),
+      crossTrackDistanceMeters: best.crossTrack, alongTrackDistanceMeters: best.routeDistance,
+      isGroundTruthApproachMatch: matched?.groundTruth ?? false,
+      matchedApproachDirection: matched?.direction ?? null, routeDistanceMeters: best.routeDistance,
+    });
+  }
+  return candidates.sort((a, b) => a.routeDistanceMeters - b.routeDistanceMeters);
+}
+
+/** Minimum horizontal distance from a GPS point to a road polyline. */
+export function distanceToPolylineMeters(point: GeoPoint, route: GeoPoint[]): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i], b = route[i + 1];
+    const meanLat = radians((a.lat + b.lat + point.lat) / 3);
+    const mx = 111_320 * Math.max(0.01, Math.cos(meanLat)), my = 111_320;
+    const bx = (b.lng - a.lng) * mx, by = (b.lat - a.lat) * my;
+    const px = (point.lng - a.lng) * mx, py = (point.lat - a.lat) * my;
+    const denominator = bx * bx + by * by;
+    const t = denominator <= 0 ? 0 : Math.max(0, Math.min(1, (px * bx + py * by) / denominator));
+    best = Math.min(best, Math.hypot(px - t * bx, py - t * by));
+  }
+  return best;
 }
