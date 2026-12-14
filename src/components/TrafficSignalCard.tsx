@@ -94,14 +94,12 @@ export function TrafficSignalCard({ direction, signals, index = 0, viewMode = "d
       <div className="flex flex-col">
         {orderedSignals.map((sig, idx) => {
           const color: SignalColor = phaseColor(sig.state);
-          const progress = phaseProgress(sig.remainingSeconds, sig.cycleSeconds);
           const Icon = MOVEMENT_ICON_MAP[MOVEMENT_ICONS[sig.movement]];
           const displayRemaining = sig.remainingSeconds === undefined ? undefined : Math.floor(Math.max(0, sig.remainingSeconds));
           return (
             <div key={`${sig.direction}-${sig.movement}-${idx}`}>
               {idx > 0 && <Separator className="my-3 border-border/15" />}
               <div className="flex items-center gap-3 px-1"><span className={cn("flex size-9 shrink-0 items-center justify-center rounded-full", SIGNAL_SOFT_BG_CLASS[color])}><Icon className={cn("size-4.5", SIGNAL_TEXT_CLASS[color])} /></span><span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{MOVEMENT_LABELS_KO[sig.movement]}</span><span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold text-white", SIGNAL_BG_CLASS[color])}>{PHASE_LABELS[sig.state]}</span><div className="flex shrink-0 items-baseline gap-0.5"><span className={cn("text-xl font-extrabold tabular-nums leading-none", SIGNAL_TEXT_CLASS[color])}>{displayRemaining ?? "—"}</span>{displayRemaining !== undefined && <span className="text-[10px] font-semibold text-muted-foreground">s</span>}</div></div>
-              {progress !== undefined && <div className="mt-2.5 flex items-center gap-1.5 pl-10"><div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-muted/50"><div className={cn("h-full rounded-full transition-all duration-500 ease-linear", SIGNAL_BG_CLASS[color])} style={{ width: `${progress * 100}%` }} /></div><span className={cn("size-2 shrink-0 rounded-full", SIGNAL_BG_CLASS[color])} aria-hidden /></div>}
             </div>
           );
         })}
