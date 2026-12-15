@@ -417,8 +417,8 @@ function AppInner() {
     return [];
   }, [simulatorEnabled, simRoute, activeLocation, stableHeading, routeEligibleIntersections, groundTruthBearings, roadRouteRevision]);
   const pedestrianCandidates = useMemo(() => activeLocation ? [...intersections]
-    .map((intersection) => ({ intersection, distance: distanceBetweenMeters({ lat: activeLocation.lat, lng: activeLocation.lng }, { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot }) }))
-    .sort((a, b) => a.distance - b.distance).slice(0, 2).map(({ intersection }) => intersection) : [], [activeLocation, intersections]);
+    .map((intersection) => ({ intersection, distanceMeters: distanceBetweenMeters({ lat: activeLocation.lat, lng: activeLocation.lng }, { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot }) }))
+    .sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, 2) : [], [activeLocation, intersections]);
   const selectedForwardCandidate = useMemo(() => selectIntersectionWithHysteresis(
     forwardCandidates,
     selectionMemoryRef.current,
@@ -555,12 +555,42 @@ function AppInner() {
     const timer = window.setInterval(() => setCountdownNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [viewMode, mapViewOpen]);
+  useEffect(() => {
+    if (page !== "map" || mapViewOpen || !("wakeLock" in navigator)) return;
+    const wakeLockApi = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void>; addEventListener: (type: "release", listener: () => void) => void }> } }).wakeLock;
+    if (!wakeLockApi) return;
+    let disposed = false;
+    let sentinel: { release: () => Promise<void>; addEventListener: (type: "release", listener: () => void) => void } | null = null;
+    const acquire = async () => {
+      if (disposed || document.visibilityState !== "visible" || sentinel) return;
+      try {
+        const lock = await wakeLockApi.request("screen");
+        if (disposed) { await lock.release().catch(() => undefined); return; }
+        sentinel = lock;
+        lock.addEventListener("release", () => { sentinel = null; });
+      } catch {
+        // Wake Lock is optional; unsupported browsers and background transitions must not interrupt guidance.
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void acquire();
+      else if (sentinel) { const current = sentinel; sentinel = null; void current.release().catch(() => undefined); }
+    };
+    void acquire();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (sentinel) { const current = sentinel; sentinel = null; void current.release().catch(() => undefined); }
+    };
+  }, [page, mapViewOpen, viewMode]);
+
   const panelStatus: DataStatus = status === "loading" ? "loading" : status === "error" ? "error" : "success";
   const selectedSignalStatus = selectedId ? signalStatus[selectedId] : undefined;
   const debug = debugEnabled();
 
   return (
-    <div className="h-svh overflow-hidden bg-background">
+    <div className="h-[100svh] overflow-hidden bg-background">
       {page === "map" && <div className="relative h-full w-full bg-background">
         {!mapViewOpen ? <>
           <header className="absolute inset-x-0 top-0 z-40 flex min-h-14 items-center justify-between gap-3 border-b border-border/20 bg-background/95 px-4 py-2 backdrop-blur">
@@ -570,7 +600,7 @@ function AppInner() {
             </div>
             <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
-          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start px-3 pt-2", viewMode === "driver" ? (simulatorEnabled ? "overflow-hidden pb-[calc(7.25rem+env(safe-area-inset-bottom))]" : "overflow-hidden pb-[max(0.5rem,env(safe-area-inset-bottom))]") : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
+          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", viewMode === "driver" ? (simulatorEnabled ? "pb-[calc(7.25rem+env(safe-area-inset-bottom))]" : "pb-[max(0.5rem,env(safe-area-inset-bottom))]") : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
             {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
@@ -579,7 +609,7 @@ function AppInner() {
             <div className="flex min-h-12 items-center gap-2"><button type="button" onClick={() => changeViewMode("driver")} className="min-h-12 rounded-xl px-3 text-sm font-bold">운전으로</button><button type="button" onClick={() => changeViewMode("pedestrian")} className="min-h-12 rounded-xl px-3 text-sm font-bold">보행으로</button></div>
             <button type="button" onClick={() => { setMapViewOpen(false); setSheetOpen(false); }} className="min-h-12 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground">집중 화면</button>
           </div>
-          <div className="absolute right-3 top-16 z-50 w-[min(340px,calc(100vw-1.5rem))] lg:right-auto lg:left-4"><SearchPanel mode={viewMode} onModeChange={changeViewMode} intersections={intersections} searchIntersections={searchIntersections} searchLoading={searchLoading} searchReady={searchReady} onLoadSearchIntersections={handleLoadSearchIntersections} onSelect={handleSelectIntersection} region={region} regions={Object.values(TRAFFIC_REGIONS)} onRegionChange={handleRegionChange} /></div>
+          <div className="absolute right-3 top-16 z-50 w-[min(340px,calc(100vw-1.5rem))] lg:right-auto lg:left-4"><SearchPanel hideModeToggle mode={viewMode} onModeChange={changeViewMode} intersections={intersections} searchIntersections={searchIntersections} searchLoading={searchLoading} searchReady={searchReady} onLoadSearchIntersections={handleLoadSearchIntersections} onSelect={handleSelectIntersection} region={region} regions={Object.values(TRAFFIC_REGIONS)} onRegionChange={handleRegionChange} /></div>
           <Header sidePanelOpen={sheetOpen} onLoginClick={handleLoginClick} onProfileClick={handleProfileClick} floating intersections={[]} />
           {selectedSignalStatus === "error" && <div className="absolute bottom-4 left-4 right-4 z-[60] rounded-xl bg-background/95 px-4 py-3 text-xs text-destructive">최신 신호 데이터를 확인할 수 없습니다. 이전 신호는 표시하지 않습니다.</div>}
           {debug && <div className="absolute bottom-4 right-4 z-[70] rounded-xl border bg-background/95 px-3 py-2 text-[11px]">SignalNow Debug</div>}
@@ -613,16 +643,16 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
   const receivedAt = intersection ? receivedAtFor(intersection.crsrdId) : null;
   const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
   const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
-  if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-end gap-3"><div className="rounded-3xl border border-border/30 bg-card p-5 text-center"><h1 className="text-xl font-black">전방 교차로 탐색 중</h1><p className="mt-2 text-xs font-semibold text-muted-foreground">경로상 교차로와 실제 신호 데이터를 확인하고 있습니다.</p></div><button type="button" disabled className="flex min-h-12 w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground opacity-50">다음 교차로 탐색 중</button></section>;
+  if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-between gap-2"><div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><div className="relative mb-6 grid size-24 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border-2 border-primary/20" /><span className="absolute inset-3 animate-pulse rounded-full bg-primary/10" /><span className="relative size-3 rounded-full bg-primary shadow-[0_0_18px_#1687ff88]" /></div><h1 className="text-xl font-black">전방 교차로 탐색 중</h1><p className="mt-2 max-w-sm text-sm font-semibold text-muted-foreground">주변 교차로 및 진행 방향을 확인하고 있습니다</p></div><button type="button" disabled className="flex min-h-12 w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground opacity-50">다음 교차로 탐색 중</button></section>;
   const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>, compact = false) => {
     const live = toCompactLiveSignalSnapshot(item);
     const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
     const tileStatus = item.status === "live" && seconds !== null ? "live" : item.status === "stale" ? "stale" : "unavailable";
-    const color = tileStatus !== "live" ? "bg-muted" : live.phaseColor === "green" ? "bg-signal-green" : live.phaseColor === "yellow" ? "bg-signal-yellow" : live.phaseColor === "red" ? "bg-signal-red" : "bg-muted";
-    const textColor = tileStatus !== "live" ? "text-muted-foreground" : live.phaseColor === "green" ? "text-signal-green" : live.phaseColor === "yellow" ? "text-signal-yellow" : live.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
-    return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(8rem,21svh,11rem)] rounded-3xl p-3 shadow-sm sm:min-h-52 sm:p-6")}>
-      <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", color)} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
-      <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
+    const color = tileStatus !== "live" ? "#64748B" : live.phaseColor === "green" ? "#16A34A" : live.phaseColor === "yellow" ? "#D97706" : "#DC2626";
+    const textColor = tileStatus !== "live" ? "text-muted-foreground" : "text-white";
+    return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(7rem,18svh,10rem)] rounded-2xl p-3 shadow-sm sm:min-h-44 sm:p-5")}>
+      <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", tileStatus === "stale" && "animate-pulse")} style={{ backgroundColor: color }} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
+      <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)} style={compact ? undefined : { color: tileStatus === "live" ? color : "#64748B" }}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
       <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간" : tileStatus === "stale" ? "신호 확인 중" : "신호 정보 없음"}</p>
     </div>;
   };
@@ -636,7 +666,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
       const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
       const color = snapshot.status !== "live" ? "text-muted-foreground" : snapshot.phaseColor === "green" ? "text-signal-green" : snapshot.phaseColor === "yellow" ? "text-signal-yellow" : snapshot.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
       const label = movement === "Straight" ? "직진" : "좌회전";
-      return <span className="whitespace-nowrap text-[11px] font-bold">{label} <span className={cn("tabular-nums", color)}>{snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "신호 확인 중" : "미연동"}</span></span>;
+      const background = snapshot.status === "live" && seconds !== null ? snapshot.phaseColor === "green" ? "#16A34A" : snapshot.phaseColor === "yellow" ? "#D97706" : "#DC2626" : snapshot.status === "stale" ? "#92400E" : "#475569"; return <span className="whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-extrabold text-white tabular-nums" style={{ backgroundColor: background }}>{label} {snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "확인 중" : "미연동"}</span>;
     };
     return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
@@ -646,7 +676,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
         <h1 className="min-w-0 flex-1 truncate text-xl font-black tracking-tight">{intersectionName}</h1>
         <span className="shrink-0 rounded-xl bg-primary px-3 py-2 text-base font-black tabular-nums text-primary-foreground">{formatRouteDistance(current?.distanceMeters ?? 0)} 앞</span>
       </div>
-      <p className="mt-1 text-[10px] font-medium text-muted-foreground">실제 신호 및 현장 교통안내를 우선 확인하세요.</p>
+      <p className="mt-1 truncate whitespace-nowrap text-[10px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p>
     </div>
     <div className="grid shrink-0 grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
     <div className="min-h-0 space-y-1.5 overflow-hidden">
@@ -661,24 +691,27 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
   </section>;
 }
 
-function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersections: Intersection[]; now: number; receivedAtFor: (id: string) => number | null }) {
-  if (intersections.length === 0) return <div className="w-full max-w-xl rounded-3xl border border-border/30 bg-card p-6 text-center"><h1 className="text-xl font-black">횡단보도 확인 중</h1><p className="mt-2 text-sm text-muted-foreground">주변 교차로와 보행 신호 데이터를 확인하고 있습니다.</p></div>;
-  return <section aria-label="보행 집중 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
-    <p className="rounded-xl bg-muted px-4 py-3 text-center text-sm font-extrabold">현장 보행신호 우선</p>
-    {intersections.map((intersection) => {
+function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersections: Array<{ intersection: Intersection; distanceMeters: number }>; now: number; receivedAtFor: (id: string) => number | null }) {
+  if (intersections.length === 0) return <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><div className="relative mb-5 grid size-20 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border-2 border-primary/20" /><span className="absolute inset-3 rounded-full bg-primary/10" /><span className="relative size-3 rounded-full bg-primary" /></div><h1 className="text-xl font-black">횡단보도 확인 중</h1><p className="mt-2 text-sm text-muted-foreground">실시간 보행 신호를 확인하고 있습니다</p></div>;
+  return <section aria-label="보행 집중 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-3">
+    <p className="rounded-xl bg-muted px-4 py-3 text-center text-sm font-extrabold">현장 보행신호 우선 · 주변을 확인한 뒤 이동하세요</p>
+    {intersections.map(({ intersection, distanceMeters }) => {
       const receivedAt = receivedAtFor(intersection.crsrdId);
       const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
-      const actual = sourceSignals.filter((signal) => signal.movement === "Pedestrian");
-      const signal = actual[0];
-      const waitingForFreshTime = !signal || signal.remainingSeconds === undefined;
-      const status = waitingForFreshTime ? "신호 확인 중" : signal.state === "protected-Movement-Allowed" ? "보행 신호" : signal.state === "protected-clearance" ? "보행 종료 단계" : "대기";
-      const seconds = waitingForFreshTime ? undefined : signal.remainingSeconds;
-      const color = waitingForFreshTime ? "text-muted-foreground" : signal.state === "protected-Movement-Allowed" ? "text-signal-green" : signal.state === "protected-clearance" ? "text-signal-yellow" : "text-signal-red";
-      return <article key={intersection.crsrdId} className="rounded-3xl border border-border/30 bg-card p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-3"><h2 className="min-w-0 truncate text-lg font-black">{intersection.crsrdNm}</h2>{!signal && <span className="shrink-0 rounded-full bg-muted px-3 py-1 text-xs font-extrabold text-muted-foreground">확인 중</span>}</div>
-        <div className={cn("mt-4 text-center text-4xl font-black tabular-nums", color)}>{seconds === undefined ? "--" : Math.max(0, Math.floor(seconds))}{seconds !== undefined && <span className="ml-1 text-base">초</span>}</div>
-        <p className="mt-2 text-center text-sm font-bold">{status}</p>
-        <p className="mt-2 text-center text-xs font-medium text-muted-foreground">{signal ? "KLID 실제 잔여시간 · 현장 표시를 우선 확인하세요." : "KLID 보행 신호 데이터 수신 대기 중입니다."}</p>
+      const signal = sourceSignals.find((entry) => entry.movement === "Pedestrian");
+      const waiting = !signal || signal.remainingSeconds === undefined;
+      const allowed = signal?.state === "protected-Movement-Allowed";
+      const clearance = signal?.state === "protected-clearance";
+      const seconds = waiting ? undefined : signal?.remainingSeconds;
+      const action = waiting ? "확인 중" : allowed ? "지금 건너세요" : "보행 신호 대기";
+      const color = waiting ? "text-muted-foreground" : allowed ? "text-emerald-700" : clearance ? "text-amber-700" : "text-rose-700";
+      const extended = signal as (typeof signal & { estimated?: boolean; isEstimated?: boolean }) | undefined;
+      const estimated = Boolean(extended?.estimated || extended?.isEstimated);
+      return <article key={intersection.crsrdId} className="rounded-3xl border border-border/30 bg-card p-4 shadow-sm sm:p-5">
+        <div className="flex min-w-0 items-center gap-2"><h2 className="min-w-0 flex-1 truncate text-lg font-black">{intersection.crsrdNm}</h2><span className="shrink-0 rounded-lg bg-primary/10 px-3 py-1.5 text-sm font-black tabular-nums text-primary">{formatRouteDistance(distanceMeters)} 앞</span></div>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2"><span className={cn("rounded-full px-4 py-2 text-base font-black", waiting ? "bg-slate-100 text-slate-700" : allowed ? "bg-emerald-600 text-white" : clearance ? "bg-amber-500 text-white" : "bg-rose-600 text-white")}>{action}</span>{estimated && <span className="rounded-full border border-amber-400 bg-amber-50 px-2.5 py-1 text-[10px] font-black text-amber-800">추정</span>}</div>
+        <div className={cn("mt-3 text-center text-3xl font-black tabular-nums", color)}>{seconds === undefined ? "--" : Math.max(0, Math.floor(seconds))}{seconds !== undefined && <span className="ml-1 text-base">초</span>}</div>
+        <p className="mt-2 text-center text-xs font-medium text-muted-foreground">{waiting ? "실시간 보행 신호를 확인하고 있습니다" : "현장 보행 신호와 주변 차량을 반드시 확인하세요"}</p>
       </article>;
     })}
   </section>;
