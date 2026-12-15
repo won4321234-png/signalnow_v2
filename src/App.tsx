@@ -320,7 +320,7 @@ function AppInner() {
 
   useEffect(() => {
     if (mapViewOpen || !focusLocation) return;
-    const pad = 0.012;
+    const pad = 0.02;
     void handleViewportChange({ south: focusLocation.lat - pad, west: focusLocation.lng - pad, north: focusLocation.lat + pad, east: focusLocation.lng + pad });
   }, [mapViewOpen, focusLocation?.lat, focusLocation?.lng, handleViewportChange, regionId]);
 
@@ -424,6 +424,7 @@ function AppInner() {
     selectionMemoryRef.current,
     activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : undefined,
     stableHeading,
+    { acquireDistanceMeters: 1_600 },
   ), [forwardCandidates, activeLocation, stableHeading, selectionRevision]);
   const forwardRoute = useMemo(() => selectedForwardCandidate
     ? [selectedForwardCandidate, ...forwardCandidates.filter((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId)].slice(0, 3)
