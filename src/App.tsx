@@ -193,10 +193,11 @@ function AppInner() {
   const handleRoutePoint = useCallback(async (point: DriveRoutePoint) => {
     if(!simulatorEnabled||!simModule)return;
     if(routeStage==="picking_origin"){
+      if(!Number.isFinite(point.lat)||!Number.isFinite(point.lng))return;
       routeSelectionRef.current=[point];setRouteEndpoints([point]);setRouteDraftPoints([point]);setRouteStage("picking_destination");setSimError(null);
       return;
     }
-    if(routeStage!=="picking_destination")return;
+    if(routeStage!=="picking_destination"||!Number.isFinite(point.lat)||!Number.isFinite(point.lng))return;
     const origin=routeSelectionRef.current[0];if(!origin)return;
     const endpoints=[origin,point];routeSelectionRef.current=endpoints;setRouteEndpoints(endpoints);setSimPlaying(false);
     try{
@@ -604,7 +605,7 @@ function AppInner() {
             {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
-          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap routeDrawingEnabled={simulatorEnabled && (routeStage==="picking_origin"||routeStage==="picking_destination")} routeDraftPoints={routeDraftPoints} routeEndpoints={routeEndpoints} onRoutePoint={handleRoutePoint} intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
+          <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap routeDrawingEnabled={simulatorEnabled && mapViewOpen && (routeStage==="picking_origin"||routeStage==="picking_destination")} routeDraftPoints={routeDraftPoints} routeEndpoints={routeEndpoints} onRoutePoint={handleRoutePoint} intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
           <div className="absolute inset-x-0 top-0 z-[60] flex items-center justify-between gap-3 border-b border-border/20 bg-background/90 px-4 py-2 backdrop-blur">
             <div className="flex min-h-12 items-center gap-2"><button type="button" onClick={() => changeViewMode("driver")} className="min-h-12 rounded-xl px-3 text-sm font-bold">운전으로</button><button type="button" onClick={() => changeViewMode("pedestrian")} className="min-h-12 rounded-xl px-3 text-sm font-bold">보행으로</button></div>
             <button type="button" onClick={() => { setMapViewOpen(false); setSheetOpen(false); }} className="min-h-12 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground">집중 화면</button>
