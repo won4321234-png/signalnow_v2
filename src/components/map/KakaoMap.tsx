@@ -57,7 +57,7 @@ export function KakaoMap({ intersections, forwardRouteIds = [], selectedIntersec
           if (debugEnabled()) console.log("[SignalNow debug] marker click", { intersectionId: id });
           onSelectRef.current(id);
         });
-        const overlay = new kakao.maps.CustomOverlay({ position: new kakao.maps.LatLng(intersection.mapCtptIntLat, intersection.mapCtptIntLot), content: element, xAnchor: 0.5, yAnchor: 1, zIndex: 10, clickable: false });
+        const overlay = new kakao.maps.CustomOverlay({ position: new kakao.maps.LatLng(intersection.mapCtptIntLat, intersection.mapCtptIntLot), content: element, xAnchor: 0.5, yAnchor: 1, zIndex: 10 });
         overlay.setMap(map);
         const created = { overlay, element };
         overlaysRef.current.set(id, created);
