@@ -647,7 +647,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
   const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>, compact = false) => {
     const live = toCompactLiveSignalSnapshot(item);
     const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
-    const tileStatus = item.status === "live" && seconds !== null ? "live" : item.status === "stale" ? "stale" : "unavailable";
+    const tileStatus = item.status === "live" ? seconds !== null ? "live" : "stale" : item.status === "stale" ? "stale" : "unavailable";
     const color = tileStatus !== "live" ? "#64748B" : live.phaseColor === "green" ? "#16A34A" : live.phaseColor === "yellow" ? "#D97706" : "#DC2626";
     const textColor = tileStatus !== "live" ? "text-muted-foreground" : "text-white";
     return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(7rem,18svh,10rem)] rounded-2xl p-3 shadow-sm sm:min-h-44 sm:p-5")}>
@@ -666,7 +666,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
       const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
       const color = snapshot.status !== "live" ? "text-muted-foreground" : snapshot.phaseColor === "green" ? "text-signal-green" : snapshot.phaseColor === "yellow" ? "text-signal-yellow" : snapshot.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
       const label = movement === "Straight" ? "직진" : "좌회전";
-      const background = snapshot.status === "live" && seconds !== null ? snapshot.phaseColor === "green" ? "#16A34A" : snapshot.phaseColor === "yellow" ? "#D97706" : "#DC2626" : snapshot.status === "stale" ? "#92400E" : "#475569"; return <span className="whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-extrabold text-white tabular-nums" style={{ backgroundColor: background }}>{label} {snapshot.status === "live" && seconds !== null ? `${seconds}초` : snapshot.status === "stale" ? "확인 중" : "미연동"}</span>;
+      const hasLiveCountdown = snapshot.status === "live" && seconds !== null; const waiting = snapshot.status === "stale" || snapshot.status === "live" && seconds === null; const background = hasLiveCountdown ? snapshot.phaseColor === "green" ? "#16A34A" : snapshot.phaseColor === "yellow" ? "#D97706" : "#DC2626" : waiting ? "#92400E" : "#475569"; return <span className="whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-extrabold text-white tabular-nums" style={{ backgroundColor: background }}>{label} {hasLiveCountdown ? `${seconds}초` : waiting ? "확인 중" : "미연동"}</span>;
     };
     return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
