@@ -15,21 +15,22 @@ interface SearchPanelProps {
   onLoadSearchIntersections?: () => void;
   onSelect?: (intersectionId: string) => void;
   modeOnly?: boolean;
+  hideModeToggle?: boolean;
   region: TrafficRegion;
   regions: TrafficRegion[];
   onRegionChange: (regionId: TrafficRegionId) => void;
 }
 
-export function SearchPanel({ mode, onModeChange, intersections = [], searchIntersections = [], searchLoading = false, searchReady = false, onLoadSearchIntersections, onSelect, modeOnly = false, region, regions, onRegionChange }: SearchPanelProps) {
+export function SearchPanel({ mode, onModeChange, intersections = [], searchIntersections = [], searchLoading = false, searchReady = false, onLoadSearchIntersections, onSelect, modeOnly = false, hideModeToggle = false, region, regions, onRegionChange }: SearchPanelProps) {
   return (
     <div className={cn(
       "flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border/20 bg-card/80 glass elevation-4 p-2.5",
       modeOnly ? "w-auto" : "w-full max-w-[340px]",
     )}>
-      <div className={cn("inline-flex min-w-0 items-center rounded-xl bg-muted/40 p-1", modeOnly ? "w-auto" : "w-full")}>
+      {!hideModeToggle && <div className={cn("inline-flex min-w-0 items-center rounded-xl bg-muted/40 p-1", modeOnly ? "w-auto" : "w-full")}>
         <ModeButton active={mode === "driver"} onClick={() => onModeChange("driver")} icon={Car} label="운전자" />
         <ModeButton active={mode === "pedestrian"} onClick={() => onModeChange("pedestrian")} icon={Footprints} label="보행자" />
-      </div>
+      </div>}
       <RegionSelect region={region} regions={regions} onRegionChange={onRegionChange} />
       {!modeOnly && onSelect && <SearchInput intersections={intersections} searchIntersections={searchIntersections} searchLoading={searchLoading} searchReady={searchReady} onLoadSearchIntersections={onLoadSearchIntersections} onSelect={onSelect} />}
     </div>
