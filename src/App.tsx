@@ -419,19 +419,16 @@ function AppInner() {
   const pedestrianCandidates = useMemo(() => activeLocation ? [...intersections]
     .map((intersection) => ({ intersection, distance: distanceBetweenMeters({ lat: activeLocation.lat, lng: activeLocation.lng }, { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot }) }))
     .sort((a, b) => a.distance - b.distance).slice(0, 2).map(({ intersection }) => intersection) : [], [activeLocation, intersections]);
-  const selectedForwardCandidate = useMemo(() => simulatorEnabled
-    ? selectIntersectionWithHysteresis(
-        forwardCandidates, selectionMemoryRef.current,
-        activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : undefined, stableHeading,
-      )
-    : forwardCandidates[0] ?? null,
-  [simulatorEnabled, forwardCandidates, activeLocation, stableHeading, selectionRevision]);
-  const forwardRoute = useMemo(() => simulatorEnabled
-    ? selectedForwardCandidate
-      ? [selectedForwardCandidate, ...forwardCandidates.filter((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId)].slice(0, 3)
-      : []
-    : forwardCandidates.slice(0, 3),
-  [simulatorEnabled, forwardCandidates, selectedForwardCandidate]);
+  const selectedForwardCandidate = useMemo(() => selectIntersectionWithHysteresis(
+    forwardCandidates,
+    selectionMemoryRef.current,
+    activeLocation ? { lat: activeLocation.lat, lng: activeLocation.lng } : undefined,
+    stableHeading,
+  ), [forwardCandidates, activeLocation, stableHeading, selectionRevision]);
+  const forwardRoute = useMemo(() => selectedForwardCandidate
+    ? [selectedForwardCandidate, ...forwardCandidates.filter((candidate) => candidate.intersection.crsrdId !== selectedForwardCandidate.intersection.crsrdId)].slice(0, 3)
+    : [],
+  [forwardCandidates, selectedForwardCandidate]);
   // All road-matched intersections stay visible; the first three receive rank emphasis.
   const forwardRouteIds = useMemo(() => forwardCandidates.map((candidate) => candidate.intersection.crsrdId), [forwardCandidates]);
 
