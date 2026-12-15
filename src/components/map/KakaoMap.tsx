@@ -64,9 +64,20 @@ export function KakaoMap({ intersections, forwardRouteIds = [], selectedIntersec
       })();
       if (existing) updateMarkerState(entry.element, isSelected, isFavorite, intersection, viewMode);
       entry.element.style.opacity = isDimmed ? "0.22" : "1";
-      entry.element.style.filter = isDimmed ? "grayscale(0.75)" : "none";
-      entry.element.style.transition = "opacity 180ms ease, filter 180ms ease";
-      entry.overlay.setZIndex(isDimmed ? 1 : routePosition === 0 ? 40 : routePosition !== undefined ? 30 - routePosition : isSelected ? 20 : 10);
+      entry.element.style.filter = isDimmed ? "grayscale(0.75)" : routePosition !== undefined && routePosition < 3 ? "drop-shadow(0 2px 7px #1687ff88)" : "none";
+      entry.element.style.transform = routePosition !== undefined && routePosition < 3 ? "scale(1.12)" : "scale(1)";
+      entry.element.style.transition = "opacity 180ms ease, filter 180ms ease, transform 180ms ease";
+      let rankBadge = entry.element.querySelector<HTMLElement>(".sn-route-rank-badge");
+      if (routePosition !== undefined && routePosition < 3) {
+        if (!rankBadge) {
+          rankBadge = document.createElement("span");
+          rankBadge.className = "sn-route-rank-badge";
+          rankBadge.style.cssText = "position:absolute;top:-5px;right:-7px;z-index:20;display:grid;place-items:center;width:19px;height:19px;border:2px solid white;border-radius:999px;background:#087cff;color:white;font:900 11px/1 system-ui;box-shadow:0 1px 5px #0005;";
+          entry.element.appendChild(rankBadge);
+        }
+        rankBadge.textContent = String(routePosition + 1);
+      } else rankBadge?.remove();
+      entry.overlay.setZIndex(isDimmed ? 1 : routePosition === 0 ? 40 : routePosition === 1 ? 39 : routePosition === 2 ? 38 : isSelected ? 20 : 10);
     }
   }, [mapInstance, intersections, selectedIntersectionId, favoriteIds, viewportRevision, viewMode, forwardRouteIds]);
   useEffect(() => { const map = mapRef.current; if (!mapInstance || !map) return; if (!selectedIntersection || selectedIntersectionId !== selectedIntersection.crsrdId) { if (signalOverlayRef.current) { signalOverlayRef.current.overlay.setMap(null); signalOverlayRef.current = null; } return; } if (viewMode === "driver") { if (signalOverlayRef.current) signalOverlayRef.current.overlay.setMap(null); return; } const position = new kakao.maps.LatLng(selectedIntersection.mapCtptIntLat, selectedIntersection.mapCtptIntLot); const overlayIntersection = sharedGroundTruth ? { ...selectedIntersection, groundTruth: sharedGroundTruth } : selectedIntersection; const existing = signalOverlayRef.current; if (existing) { existing.overlay.setMap(map); updateIntersectionSignalOverlayElement(existing.element, overlayIntersection, viewMode, null, getSignalOverlayZoomScale(map)); existing.overlay.setPosition(position); existing.overlay.setZIndex(15); applySignalOverlayZoomScale(existing.element, map); return; } const element = createIntersectionSignalOverlayElement(overlayIntersection, viewMode, null, getSignalOverlayZoomScale(map)); const overlay = new kakao.maps.CustomOverlay({ position, content: element, xAnchor: 0.5, yAnchor: 0.5, zIndex: 15 }); overlay.setMap(map); signalOverlayRef.current = { overlay, element }; applySignalOverlayZoomScale(element, map); }, [mapInstance, selectedIntersection, selectedIntersectionId, viewMode, sharedGroundTruth]);

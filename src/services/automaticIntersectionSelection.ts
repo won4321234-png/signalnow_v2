@@ -134,7 +134,7 @@ export function rankForwardIntersections(
     // Do not admit a junction already behind the vehicle into the forward route.
     if (alongTrackDistanceMeters < 0 || crossTrackDistanceMeters > maxCrossTrack) return [];
     const matched = matchApproach(intersection, heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], approachTolerance);
-    if (!matched && !options.includeUnmatchedApproaches) return [];
+    // Route discovery is geometry-first: missing signal/approach matches never hide a junction on the road.
     return [{
       intersection, distanceMeters, bearingDegrees,
       headingDeltaDegrees: angularDifferenceDegrees(heading, bearingDegrees),
@@ -245,7 +245,7 @@ export function projectIntersectionsOntoRoute(
     const matched = matchApproach(intersection, best.heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], 35);
     const distanceMeters = distanceBetweenMeters(user, target);
     candidates.push({
-      intersection, distanceMeters, bearingDegrees: bearingBetweenDegrees(user, target),
+      intersection, distanceMeters: Math.max(0, best.routeDistance - userRouteProgress), bearingDegrees: bearingBetweenDegrees(user, target),
       headingDeltaDegrees: angularDifferenceDegrees(best.heading, bearingBetweenDegrees(user, target)),
       crossTrackDistanceMeters: best.crossTrack, alongTrackDistanceMeters: best.routeDistance,
       isGroundTruthApproachMatch: matched?.groundTruth ?? false,

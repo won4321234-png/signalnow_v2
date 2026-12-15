@@ -74,6 +74,8 @@ export interface ManualIntersectionLayout {
   approaches: ApproachGroundTruth[];
   autoIntersectionType?: IntersectionType;
   manualIntersectionType?: IntersectionType;
+  /** Explicitly omit this junction from driver route guidance. */
+  routeExcluded?: boolean;
   status: IntersectionVerificationStatus;
   metadata: {
     createdAt: string;
