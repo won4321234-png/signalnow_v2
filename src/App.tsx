@@ -430,7 +430,7 @@ function AppInner() {
     : [],
   [forwardCandidates, selectedForwardCandidate]);
   // All road-matched intersections stay visible; the first three receive rank emphasis.
-  const forwardRouteIds = useMemo(() => forwardCandidates.map((candidate) => candidate.intersection.crsrdId), [forwardCandidates]);
+  const forwardRouteIds = useMemo(() => [...forwardRoute, ...forwardCandidates.filter((candidate) => !forwardRoute.some((ranked) => ranked.intersection.crsrdId === candidate.intersection.crsrdId))].map((candidate) => candidate.intersection.crsrdId), [forwardRoute, forwardCandidates]);
 
   useEffect(() => {
     if (viewMode !== "driver" || sheetOpen) return;
