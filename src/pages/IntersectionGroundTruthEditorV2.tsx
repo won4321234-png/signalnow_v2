@@ -112,7 +112,7 @@ export function IntersectionGroundTruthEditorV2() {
     if (filter === "VERIFIED") return savedLayout?.status === "VERIFIED";
     if (filter === "OSM") return Boolean(savedLayout?.approaches.some(hasAuto));
     if (filter === "AUTO_ONLY") return Boolean(savedLayout?.approaches.length && savedLayout.approaches.every((a) => stateOf(a) === "AUTO"));
-    if (filter === "FINAL") return Boolean(savedLayout?.approaches.some((a) => stateOf(a) === "FINAL"));
+    if (filter === "FINAL") return savedLayout?.status === "VERIFIED";
     if (filter === "AUTO_UNCORRECTED") return Boolean(savedLayout?.approaches.some((a) => stateOf(a) === "AUTO") && !savedLayout.approaches.some((a) => stateOf(a) === "MANUAL" || stateOf(a) === "FINAL"));
     if (filter === "ROUTE_EXCLUDED") return savedLayout?.routeExcluded === true;
     if (filter === "LIVE_SIGNAL") return liveSignalHealth[item.crsrdId] === true;
