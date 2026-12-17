@@ -92,6 +92,7 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
             page = unscoped;
           }
         } catch (fallbackError) {
+          regionIntersectionTotalCount = null;
           debugLog("intersection region-filter fallback failed", { region: regionId, requestedStdgCd: region.stdgCd, error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError) });
         }
       }
