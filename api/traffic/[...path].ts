@@ -15,7 +15,7 @@ const API_BASE_URL = "https://apis.data.go.kr/B551982/rti";
 const ALLOWED_PATHS = new Set(["crsrd_map_info", "tl_drct_info"]);
 // Province-level traffic API region codes. Upstream coverage is still authoritative:
 // an allowed code does not imply that the provider has data for every area.
-const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","42","43","44","45","46","47","48","50","51","52","12"]);
+const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","43","44","46","47","48","50","51","52"]);
 function isValidRegionCode(code: string): boolean {
   return code === "ALL" || /^\d{10}$/.test(code) && VALID_SIDO.has(code.slice(0, 2));
 }
