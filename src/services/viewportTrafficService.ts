@@ -86,7 +86,6 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
           if (generation !== regionGeneration || regionId !== activeRegionId) return [];
           debugLog("intersection region-filter fallback", { region: regionId, requestedStdgCd: region.stdgCd, fallbackTotalCount: unscoped.totalCount, fallbackItemCount: unscoped.items.length, via: unscoped.debug.via });
           if (toNumber(unscoped.totalCount) > 0 || unscoped.items.length > 0) {
-            regionIntersectionTotalCount = toNumber(unscoped.totalCount);
             activeQueryStdgCd = "ALL";
             queryStdgCd = "ALL";
             page = unscoped;
