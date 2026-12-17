@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .needle{fill:#0F172A}
+    @media (prefers-color-scheme:dark){.needle{fill:#FFFFFF}}
+  </style>
+  <path d="M12 43 A23 23 0 0 1 19 15" fill="none" stroke="#10B981" stroke-width="7" stroke-linecap="round"/>
+  <path d="M24 12 A23 23 0 0 1 40 12" fill="none" stroke="#F59E0B" stroke-width="7" stroke-linecap="round"/>
+  <path d="M45 15 A23 23 0 0 1 52 43" fill="none" stroke="#EF4444" stroke-width="7" stroke-linecap="round"/>
+  <path class="needle" d="M32 17 39 43 32 38 25 43Z"/>
+  <circle cx="32" cy="34" r="3.5" fill="#10B981"/>
+</svg>
