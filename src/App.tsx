@@ -66,7 +66,7 @@ function AppInner() {
   const [mapViewOpen, setMapViewOpen] = useState(false);
   const currentRegionIdRef = useRef(regionId);
   currentRegionIdRef.current = regionId;
-  const { location: focusLocation, getLocation: requestFocusLocation } = useCurrentLocation();
+  const { location: focusLocation, getLocation: requestFocusLocation, error: locationError, loading: locationLoading } = useCurrentLocation();
   useEffect(() => { if (!simulatorEnabled) requestFocusLocation(); }, [requestFocusLocation, simulatorEnabled]);
   useEffect(() => { if (!simulatorEnabled) return; let cancelled=false; void import("@/services/driveSimulator").then(module=>{if(!cancelled)setSimModule(module);}).catch(error=>{if(!cancelled)setSimError(error instanceof Error?error.message:String(error));}); return()=>{cancelled=true;}; },[simulatorEnabled]);
   const region = TRAFFIC_REGIONS[regionId];
@@ -645,7 +645,65 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
   const receivedAt = intersection ? receivedAtFor(intersection.crsrdId) : null;
   const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
   const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
-  if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-between gap-2"><div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><div className="relative mb-6 grid size-24 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border-2 border-primary/20" /><span className="absolute inset-3 animate-pulse rounded-full bg-primary/10" /><span className="relative size-3 rounded-full bg-primary shadow-[0_0_18px_#1687ff88]" /></div><h1 className="text-xl font-black">전방 교차로 탐색 중</h1><p className="mt-2 max-w-sm text-sm font-semibold text-muted-foreground">주변 교차로 및 진행 방향을 확인하고 있습니다</p></div><button type="button" disabled className="flex min-h-12 w-full shrink-0 cursor-not-allowed items-center justify-center rounded-xl bg-slate-200 px-4 py-3 text-sm font-extrabold text-slate-400">다음 교차로 탐색 중</button></section>;
+  if (!intersection) {
+    const gps = activeLocation;
+    const gpsHealthy = Boolean(gps && Number.isFinite(gps.accuracy) && gps.accuracy <= 150);
+    const gpsLabel = gpsHealthy
+      ? `GPS 수신 양호 · ${region.name}`
+      : locationError === "permission_denied"
+        ? "위치 권한을 확인해주세요"
+        : locationLoading
+          ? "GPS 위치 수신 중"
+          : locationError === "unsupported"
+            ? "이 기기에서 위치 기능을 사용할 수 없습니다"
+            : locationError === "location_accuracy_low"
+              ? "GPS 정확도 개선 중"
+              : "GPS 신호 확인 중";
+    return <section aria-label="전방 교차로 탐색" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-2 text-center">
+        <div className="relative mb-5 aspect-[1.55/1] w-full max-w-[340px] overflow-hidden rounded-3xl border border-border/60 bg-card/70 shadow-sm" role="img" aria-label="전방 도로 경로를 스캔하는 애니메이션">
+          <div className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-primary/10 to-transparent" />
+          <svg viewBox="0 0 340 220" className="relative h-full w-full" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="road-scan-lane" x1="170" y1="70" x2="170" y2="220" gradientUnits="userSpaceOnUse"><stop stopColor="currentColor" stopOpacity=".12"/><stop offset="1" stopColor="currentColor" stopOpacity=".62"/></linearGradient>
+              <linearGradient id="road-scan-wave" x1="170" y1="70" x2="170" y2="200" gradientUnits="userSpaceOnUse"><stop stopColor="currentColor" stopOpacity=".05"/><stop offset=".55" stopColor="currentColor" stopOpacity=".65"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/></linearGradient>
+            </defs>
+            <g className="text-muted-foreground" stroke="url(#road-scan-lane)" strokeWidth="2">
+              <path d="M18 220 L143 70"/><path d="M322 220 L197 70"/>
+              <path d="M170 220 L170 70" strokeDasharray="7 12" opacity=".35"/>
+              <path d="M65 220 L151 70" opacity=".45"/><path d="M275 220 L189 70" opacity=".45"/>
+            </g>
+            <g stroke="currentColor" className="text-primary" strokeWidth="1.5" opacity=".55">
+              <path d="M42 185 H298" opacity=".18"/><path d="M72 150 H268" opacity=".25"/><path d="M105 116 H235" opacity=".35"/>
+            </g>
+            <path d="M170 205 L170 78" stroke="url(#road-scan-wave)" strokeWidth="3" strokeDasharray="14 18">
+              <animate attributeName="stroke-dashoffset" values="0;-64" dur="1.8s" repeatCount="indefinite"/>
+            </path>
+            <g className="text-primary" stroke="currentColor" fill="none">
+              <ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" repeatCount="indefinite"/></ellipse>
+              <ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" begin="1.2s" repeatCount="indefinite"/></ellipse>
+              <path d="M154 83 L170 65 L186 83 M170 65 V104" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+            </g>
+          </svg>
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-primary/20 bg-background/85 px-3 py-1 text-[10px] font-bold tracking-[.18em] text-primary backdrop-blur">FORWARD SCAN</div>
+        </div>
+        <h1 className="text-xl font-black tracking-tight sm:text-2xl">전방 신호등 경로 분석 중</h1>
+        <p className="mt-2 max-w-sm text-sm font-medium leading-relaxed text-muted-foreground">주행을 시작하면 전방 교차로 신호가 자동으로 표시됩니다</p>
+        <div className="mt-5 inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 py-2 shadow-sm">
+          <span className={cn("relative size-2.5 shrink-0 rounded-full", gpsHealthy ? "bg-emerald-500" : "bg-muted-foreground")}>
+            {gpsHealthy && <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/70" />}
+          </span>
+          <span className="truncate text-xs font-bold text-foreground">{gpsLabel}</span>
+        </div>
+      </div>
+      <div className="shrink-0 space-y-3">
+        <button type="button" onClick={() => setMapViewOpen(true)} className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground shadow-sm transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+          <span>지도에서 주변 교차로 선택</span><span aria-hidden="true">→</span>
+        </button>
+        <p className="text-center text-[11px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p>
+      </div>
+    </section>;
+  }
   const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>) => {
     const live = toCompactLiveSignalSnapshot(item);
     const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
