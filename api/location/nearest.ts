@@ -78,7 +78,7 @@ export default async function handler(req: Request, res: Response) {
   const lat = numberParam(req.query.lat); const lng = numberParam(req.query.lng); const accuracy = numberParam(req.query.accuracy); const stdgCd = typeof req.query.stdgCd === "string" ? req.query.stdgCd.trim() : "";
   const serviceKey = process.env.TRAFFIC_API_SERVICE_KEY || process.env.TRAFFIC_API_KEY || "";
   if (lat === null || lat < -90 || lat > 90 || lng === null || lng < -180 || lng > 180) return jsonResponse(res, 400, { error: "Valid lat and lng are required" });
-  if (!/^\\d{10}$/.test(stdgCd) || !VALID_SIDO.has(stdgCd.slice(0, 2))) return jsonResponse(res, 400, { error: "Unsupported traffic region" });
+  if (!/^\d{10}$/.test(stdgCd) || !VALID_SIDO.has(stdgCd.slice(0, 2))) return jsonResponse(res, 400, { error: "Unsupported traffic region" });
   if (accuracy !== null && (accuracy < 0 || accuracy > 5000)) return jsonResponse(res, 400, { error: "Invalid location accuracy" });
   if (!serviceKey.trim()) return jsonResponse(res, 500, { error: "Traffic API service key is not configured" });
   try {
