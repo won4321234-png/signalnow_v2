@@ -15,6 +15,18 @@ function sameOrigin(req: Request): boolean {
   if (!host) return false;
   try { return new URL(origin).host.toLowerCase() === host.toLowerCase(); } catch { return false; }
 }
+const authAttempts = new Map<string, { startedAt: number; count: number }>();
+function allowAttempt(req: Request): boolean {
+  const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(raw) ? raw[0] : raw;
+  const ip = String(forwarded ?? "unknown").split(",")[0].trim() || "unknown";
+  const now = Date.now();
+  if (authAttempts.size > 2000) for (const [key, value] of authAttempts) if (now - value.startedAt >= 60_000) authAttempts.delete(key);
+  const current = authAttempts.get(ip);
+  if (!current || now - current.startedAt >= 60_000) { authAttempts.set(ip, { startedAt: now, count: 1 }); return true; }
+  if (current.count >= 10) return false;
+  current.count += 1; return true;
+}
 function validToken(req: Request): boolean {
   const expected = process.env.SIGNALNOW_ADMIN_TOKEN?.trim() ?? "";
   const raw = req.headers?.["x-admin-token"];
@@ -26,6 +38,7 @@ function validToken(req: Request): boolean {
 export default function handler(req: Request, res: Response) {
   if (req.method !== "POST") { res.setHeader("Allow", "POST"); return reply(res, 405, { error: "Method not allowed" }); }
   if (!sameOrigin(req)) return reply(res, 403, { error: "Cross-origin request denied" });
+  if (!allowAttempt(req)) return reply(res, 429, { error: "Too many admin authentication attempts" });
   if (!process.env.SIGNALNOW_ADMIN_TOKEN) return reply(res, 503, { error: "Admin authentication is not configured" });
   if (!validToken(req)) return reply(res, 401, { error: "Invalid admin token" });
   return reply(res, 200, { ok: true });
