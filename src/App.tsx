@@ -592,7 +592,7 @@ function AppInner() {
   const debug = debugEnabled();
 
   return (
-    <div className="h-[100svh] overflow-hidden bg-background">
+    <div className="flex h-[100dvh] min-h-0 flex-col justify-between overflow-hidden bg-background pb-[max(14px,env(safe-area-inset-bottom))]">
       {page === "map" && <div className="relative h-full w-full bg-background">
         {!mapViewOpen ? <>
           <header className="absolute inset-x-0 top-0 z-40 flex min-h-14 items-center justify-between gap-3 border-b border-border/20 bg-background/95 px-4 py-2 backdrop-blur">
@@ -602,7 +602,7 @@ function AppInner() {
             </div>
             <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
-          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", viewMode === "driver" ? (simulatorEnabled ? "pb-[calc(7.25rem+env(safe-area-inset-bottom))]" : "pb-[max(0.5rem,env(safe-area-inset-bottom))]") : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
+          <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", simulatorEnabled ? "pb-24" : "pb-[max(14px,env(safe-area-inset-bottom))]", viewMode === "pedestrian" && "overflow-y-auto px-4 pt-4")}>
             {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} location={activeLocation} regionName={region.name} locationError={locationError} locationLoading={locationLoading} onOpenMap={() => setMapViewOpen(true)} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
@@ -632,160 +632,22 @@ function formatRouteDistance(distanceMeters: number): string {
   return `${Math.max(0, Math.round(distanceMeters / step) * step)}m`;
 }
 
-function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext, location, regionName, locationError, locationLoading, onOpenMap }: { route: IntersectionCandidate[]; receivedAtFor: (id: string) => number | null; now: number; onAdvanceNext: () => void; location: GeoCoords | null; regionName: string; locationError: string | null; locationLoading: boolean; onOpenMap: () => void }) {
-  const current = route[0] ?? null;
-  const nextCandidate = route[1] ?? null;
-  const nextIntersection = nextCandidate?.intersection ?? null;
-  const intersection = current?.intersection ?? null;
-  const approachDirection = current?.matchedApproachDirection ?? null;
-  const signals = intersection && approachDirection !== null ? intersection.signals.filter((signal) => signal.direction === approachDirection && (signal.movement === "Straight" || signal.movement === "Left Turn")) : [];
-  const straight = signals.find((signal) => signal.movement === "Straight") ?? null;
-  const left = signals.find((signal) => signal.movement === "Left Turn") ?? null;
-  const intersectionName = intersection?.crsrdNm ?? null;
-  const receivedAt = intersection ? receivedAtFor(intersection.crsrdId) : null;
-  const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
-  const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
-  if (!intersection) {
-    const gps = location;
-    const gpsHealthy = Boolean(gps && Number.isFinite(gps.accuracy) && gps.accuracy <= 150);
-    const gpsLabel = gpsHealthy
-      ? `GPS 수신 양호 · ${regionName}`
-      : locationError === "permission_denied"
-        ? "위치 권한을 확인해주세요"
-        : locationLoading
-          ? "GPS 위치 수신 중"
-          : locationError === "unsupported"
-            ? "이 기기에서 위치 기능을 사용할 수 없습니다"
-            : locationError === "location_accuracy_low"
-              ? "GPS 정확도 개선 중"
-              : "GPS 신호 확인 중";
-    return <section aria-label="전방 교차로 탐색" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col gap-3">
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-2 text-center">
-        <div className="relative mb-5 aspect-[1.55/1] w-full max-w-[340px] overflow-hidden rounded-3xl border border-border/60 bg-card/70 shadow-sm" role="img" aria-label="전방 도로 경로를 스캔하는 애니메이션">
-          <div className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-primary/10 to-transparent" />
-          <svg viewBox="0 0 340 220" className="relative h-full w-full" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="road-scan-lane" x1="170" y1="70" x2="170" y2="220" gradientUnits="userSpaceOnUse"><stop stopColor="currentColor" stopOpacity=".12"/><stop offset="1" stopColor="currentColor" stopOpacity=".62"/></linearGradient>
-              <linearGradient id="road-scan-wave" x1="170" y1="70" x2="170" y2="200" gradientUnits="userSpaceOnUse"><stop stopColor="currentColor" stopOpacity=".05"/><stop offset=".55" stopColor="currentColor" stopOpacity=".65"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/></linearGradient>
-            </defs>
-            <g className="text-muted-foreground" stroke="url(#road-scan-lane)" strokeWidth="2">
-              <path d="M18 220 L143 70"/><path d="M322 220 L197 70"/>
-              <path d="M170 220 L170 70" strokeDasharray="7 12" opacity=".35"/>
-              <path d="M65 220 L151 70" opacity=".45"/><path d="M275 220 L189 70" opacity=".45"/>
-            </g>
-            <g stroke="currentColor" className="text-primary" strokeWidth="1.5" opacity=".55">
-              <path d="M42 185 H298" opacity=".18"/><path d="M72 150 H268" opacity=".25"/><path d="M105 116 H235" opacity=".35"/>
-            </g>
-            <path d="M170 205 L170 78" stroke="url(#road-scan-wave)" strokeWidth="3" strokeDasharray="14 18">
-              <animate attributeName="stroke-dashoffset" values="0;-64" dur="1.8s" repeatCount="indefinite"/>
-            </path>
-            <g className="text-primary" stroke="currentColor" fill="none">
-              <ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" repeatCount="indefinite"/></ellipse>
-              <ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" begin="1.2s" repeatCount="indefinite"/></ellipse>
-              <path d="M154 83 L170 65 L186 83 M170 65 V104" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </g>
-          </svg>
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-primary/20 bg-background/85 px-3 py-1 text-[10px] font-bold tracking-[.18em] text-primary backdrop-blur">FORWARD SCAN</div>
-        </div>
-        <h1 className="text-xl font-black tracking-tight sm:text-2xl">전방 신호등 경로 분석 중</h1>
-        <p className="mt-2 max-w-sm text-sm font-medium leading-relaxed text-muted-foreground">주행을 시작하면 전방 교차로 신호가 자동으로 표시됩니다</p>
-        <div className="mt-5 inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 py-2 shadow-sm">
-          <span className={cn("relative size-2.5 shrink-0 rounded-full", gpsHealthy ? "bg-emerald-500" : "bg-muted-foreground")}>
-            {gpsHealthy && <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/70" />}
-          </span>
-          <span className="truncate text-xs font-bold text-foreground">{gpsLabel}</span>
-        </div>
-      </div>
-      <div className="shrink-0 space-y-3">
-        <button type="button" onClick={onOpenMap} className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground shadow-sm transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-          <span>지도에서 주변 교차로 선택</span><span aria-hidden="true">→</span>
-        </button>
-        <p className="text-center text-[11px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p>
-      </div>
-    </section>;
-  }
-  const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>) => {
-    const live = toCompactLiveSignalSnapshot(item);
-    const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
-    const tileStatus = item.status === "live" ? "live" : item.status === "stale" ? "stale" : "unavailable";
-    const phase = tileStatus === "live" ? live.phaseColor : null;
-    const cardTone = phase === "green" ? "bg-emerald-950/90 border-2 border-emerald-500" : phase === "red" ? "bg-rose-950/90 border-2 border-rose-500" : phase === "yellow" ? "bg-amber-950/90 border-2 border-amber-500" : "bg-[#131B2E] border border-slate-800";
-    const badgeTone = phase === "green" ? "bg-emerald-500 text-slate-950" : phase === "red" ? "bg-rose-500 text-white" : phase === "yellow" ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400";
-    const badgeLabel = phase === "green" ? "진행 · 실시간" : phase === "red" ? "정지 · 실시간" : phase === "yellow" ? "주의 · 실시간" : tileStatus === "stale" ? "확인 중" : "미연동";
-    return <div className={cn("flex min-h-[220px] min-w-0 flex-1 flex-col items-center justify-between rounded-2xl p-3 shadow-lg sm:p-5", cardTone)}>
-      <div className="w-full text-center text-base font-extrabold text-slate-200">{label}</div>
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
-        <div className="text-6xl font-black tabular-nums tracking-tighter text-white sm:text-7xl">{tileStatus === "live" && seconds !== null ? seconds : "--"}</div>
-        {tileStatus === "live" && seconds !== null && <span className="mt-1 text-sm font-bold text-white/80">초</span>}
-      </div>
-      <span className={cn("inline-flex min-h-9 items-center justify-center rounded-full px-3 py-2 text-center text-xs font-black", badgeTone)}>{badgeLabel}</span>
-    </div>;
-  };
-  const routeSignalSummary = (candidate: IntersectionCandidate) => {
-    const item = candidate.intersection;
-    const itemReceivedAt = receivedAtFor(item.crsrdId);
-    const approachSignals = item.signals.filter((signal) => signal.direction === candidate.matchedApproachDirection && (signal.movement === "Straight" || signal.movement === "Left Turn"));
-    const summary = (movement: "Straight" | "Left Turn") => {
-      const signal = approachSignals.find((entry) => entry.movement === movement) ?? null;
-      const snapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName: item.crsrdNm, signal, receivedAt: itemReceivedAt, now });
-      const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
-      const label = movement === "Straight" ? "직진" : "좌회전";
-      const hasLiveCountdown = snapshot.status === "live" && seconds !== null;
-      const livePhase = snapshot.status === "live" ? snapshot.phaseColor : null;
-      const tone = livePhase === "green" ? "bg-emerald-600 text-white" : livePhase === "red" ? "bg-rose-600 text-white" : "bg-slate-800 text-slate-400";
-      return <span className={cn("whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-extrabold tabular-nums", tone)}>{label} {hasLiveCountdown ? `${seconds}초` : snapshot.status === "live" ? "실시간" : snapshot.status === "stale" ? "확인 중" : "미연동"}</span>;
-    };
-    return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
-  };
-  return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col gap-2">
-    <div className="min-w-0 shrink-0">
-      <div className="flex min-w-0 items-center gap-3">
-        <h1 className="min-w-0 flex-1 truncate text-xl font-black tracking-tight">{intersectionName}</h1>
-        <span className="shrink-0 rounded-xl bg-primary px-3 py-2 text-base font-black tabular-nums text-primary-foreground">{formatRouteDistance(current?.distanceMeters ?? 0)} 앞</span>
-      </div>
-      <p className="mt-1 truncate whitespace-nowrap text-[10px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p>
-    </div>
-    <div className="grid min-h-[220px] flex-1 grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
-    <div className="min-h-0 shrink-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0B1220] divide-y divide-slate-800">
-      {route.slice(1, 3).map((candidate, index) => <div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2">
-        <div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold text-slate-500">{index === 0 ? "2순위 · 다음" : "3순위 · 다다음"}</p><p className="truncate text-sm font-bold text-slate-200">{candidate.intersection.crsrdNm}</p></div>
-        <div className="flex shrink-0 flex-col items-end gap-1"><span className="text-sm font-black tabular-nums text-slate-300">{formatRouteDistance(candidate.distanceMeters)} 앞</span>{routeSignalSummary(candidate)}</div>
-      </div>)}
-    </div>
-    <button type="button" disabled={!nextIntersection} onClick={onAdvanceNext} className="flex min-h-[54px] w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400">
-      다음 교차로로 넘기기
-    </button>
-  </section>;
+function DriverSignalCard({route,receivedAtFor,now,onAdvanceNext,location,regionName,locationError,locationLoading,onOpenMap}:{route:IntersectionCandidate[];receivedAtFor:(id:string)=>number|null;now:number;onAdvanceNext:()=>void;location:GeoCoords|null;regionName:string;locationError:string|null;locationLoading:boolean;onOpenMap:()=>void}){
+ const current=route[0]??null,nextCandidate=route[1]??null,nextIntersection=nextCandidate?.intersection??null,intersection=current?.intersection??null,approachDirection=current?.matchedApproachDirection??null;
+ const signals=intersection&&approachDirection!==null?intersection.signals.filter(s=>s.direction===approachDirection&&(s.movement==="Straight"||s.movement==="Left Turn")):[];
+ const straight=signals.find(s=>s.movement==="Straight")??null,left=signals.find(s=>s.movement==="Left Turn")??null,intersectionName=intersection?.crsrdNm??null,receivedAt=intersection?receivedAtFor(intersection.crsrdId):null;
+ const straightSnapshot=createLiveSignalSnapshot({mode:"driver",intersectionName,signal:straight,receivedAt,now}),leftSnapshot=createLiveSignalSnapshot({mode:"driver",intersectionName,signal:left,receivedAt,now});
+ const visibleRoute=route.slice(1).filter(c=>c.distanceMeters<=1500).slice(0,2);
+ if(!intersection){const gps=location,gpsHealthy=Boolean(gps&&Number.isFinite(gps.accuracy)&&gps.accuracy<=150),gpsLabel=gpsHealthy?`GPS 수신 양호 · ${regionName}`:locationError==="permission_denied"?"위치 권한을 확인해주세요":locationLoading?"GPS 위치 수신 중":locationError==="unsupported"?"이 기기에서 위치 기능을 사용할 수 없습니다":locationError==="location_accuracy_low"?"GPS 정확도 개선 중":"GPS 신호 확인 중";
+ return <section aria-label="전방 교차로 탐색" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-1 flex-col justify-between gap-3"><div className="flex min-h-0 flex-1 flex-col items-center justify-center px-2 text-center"><div className="relative mb-4 aspect-[1.55/1] w-full max-w-[340px] shrink overflow-hidden rounded-[24px] bg-card shadow-sm" role="img" aria-label="전방 도로 경로를 스캔하는 애니메이션"><svg viewBox="0 0 340 220" className="h-full w-full text-primary" fill="none" aria-hidden="true"><g className="text-muted-foreground" stroke="currentColor" strokeWidth="2" opacity=".5"><path d="M18 220 L143 70 M322 220 L197 70 M170 220 L170 70" strokeDasharray="8 12"/><path d="M65 220 L151 70 M275 220 L189 70"/></g><g stroke="currentColor" strokeWidth="1.5" opacity=".4"><path d="M42 185 H298 M72 150 H268 M105 116 H235"/></g><path d="M170 205 L170 78" stroke="currentColor" strokeWidth="3" strokeDasharray="14 18" opacity=".65"><animate attributeName="stroke-dashoffset" values="0;-64" dur="1.8s" repeatCount="indefinite"/></path><g stroke="currentColor" fill="none"><ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" repeatCount="indefinite"/></ellipse><ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" begin="1.2s" repeatCount="indefinite"/></ellipse><path d="M154 83 L170 65 L186 83 M170 65 V104" strokeWidth="2.5" strokeLinecap="round"/></g></svg></div><h1 className="text-xl font-black tracking-tight sm:text-2xl">전방 신호등 경로 분석 중</h1><p className="mt-2 max-w-sm text-sm font-medium leading-relaxed text-muted-foreground">주행을 시작하면 전방 교차로 신호가 자동으로 표시됩니다</p><div className="mt-4 inline-flex min-h-10 max-w-full items-center gap-2 rounded-full bg-card px-4 py-2 shadow-sm"><span className={cn("relative size-2.5 shrink-0 rounded-full",gpsHealthy?"bg-emerald-500":"bg-muted-foreground")}>{gpsHealthy&&<span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/70"/>}</span><span className="truncate text-xs font-bold text-foreground">{gpsLabel}</span></div></div><div className="shrink-0 space-y-2"><button type="button" onClick={onOpenMap} className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground">지도에서 교차로 직접 선택</button><p className="text-center text-[11px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p></div></section>;}
+ const tile=(label:string,item:ReturnType<typeof createLiveSignalSnapshot>,movement:"Straight"|"Left Turn")=>{const live=toCompactLiveSignalSnapshot(item),seconds=live.endAt===null?null:Math.max(0,Math.ceil((live.endAt-now)/1000)),status=item.status==="live"?"live":item.status==="stale"?"stale":"unavailable",phase=status==="live"?live.phaseColor:null,tone=phase==="green"?"bg-[#10B981] dark:bg-[#059669] text-white":phase==="red"?"bg-[#EF4444] dark:bg-[#DC2626] text-white":phase==="yellow"?"bg-[#F59E0B] text-slate-950":"bg-white dark:bg-[#151821] text-slate-300 dark:text-slate-600";return <article className={cn("flex min-h-[140px] max-h-[250px] min-w-0 flex-1 flex-col justify-between rounded-[24px] p-4 sm:p-5",tone)}><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2"><svg viewBox="0 0 32 32" className="size-8 shrink-0" fill="none" aria-hidden="true"><path d={movement==="Straight"?"M16 27V5m0 0L7.5 13.5M16 5l8.5 8.5":"M7 25V16a9 9 0 0 1 9-9h9m0 0-7-6m7 6-7 6"} stroke="currentColor" strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round"/></svg><span className="text-[15px] font-bold">{label}</span></div>{status!=="live"&&<span className="size-2 rounded-full bg-current opacity-35"/>}</div><div className="flex min-h-0 items-baseline justify-center gap-1 tabular-nums"><span className="text-[clamp(48px,14vw,68px)] font-black leading-none tracking-[-0.04em]">{status==="live"&&seconds!==null?seconds:"—"}</span>{status==="live"&&seconds!==null&&<span className="ml-1 text-[20px] font-bold opacity-90">초</span>}</div></article>;};
+ const routeSignalSummary=(candidate:IntersectionCandidate)=>{const item=candidate.intersection,at=receivedAtFor(item.crsrdId),approach=item.signals.filter(s=>s.direction===candidate.matchedApproachDirection&&(s.movement==="Straight"||s.movement==="Left Turn"));const summary=(movement:"Straight"|"Left Turn")=>{const signal=approach.find(s=>s.movement===movement)??null,snapshot=createLiveSignalSnapshot({mode:"driver",intersectionName:item.crsrdNm,signal,receivedAt:at,now}),seconds=snapshot.endAt===null?null:Math.max(0,Math.ceil((snapshot.endAt-now)/1000)),live=snapshot.status==="live"&&seconds!==null,phase=live?snapshot.phaseColor:null,dot=phase==="green"?"bg-emerald-500":phase==="red"?"bg-rose-500":phase==="yellow"?"bg-amber-500":"bg-muted-foreground/40";return <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-bold tabular-nums text-muted-foreground"><span className={cn("size-1.5 rounded-full",dot)}/>{movement==="Straight"?"직진":"좌회전"} <span className="text-foreground">{live?`${seconds}초`:"—"}</span></span>;};return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;};
+ return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-1 flex-col"><div className="min-w-0 shrink-0"><div className="flex min-w-0 items-center gap-3"><h1 className="min-w-0 flex-1 truncate text-[22px] font-extrabold tracking-tight sm:text-[24px]">{intersectionName}</h1><span className="shrink-0 text-[20px] font-black tabular-nums text-blue-600 dark:text-blue-400">{formatRouteDistance(current?.distanceMeters??0)}</span></div><p className="mt-1 truncate whitespace-nowrap text-[11px] text-slate-400">실제 신호 우선 · 주행 중 조작 금지</p></div><div className="my-2.5 grid min-h-0 flex-1 grid-cols-2 gap-3">{tile("직진",straightSnapshot,"Straight")}{tile("좌회전",leftSnapshot,"Left Turn")}</div>{visibleRoute.length>0&&<div className="mb-2.5 min-h-0 shrink-0 overflow-hidden rounded-[18px] bg-white dark:bg-[#151821] divide-y divide-slate-100 dark:divide-slate-800">{visibleRoute.map((candidate,index)=><div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 px-4 py-2.5"><div className="min-w-0 flex-1"><p className="text-[10px] font-bold text-muted-foreground">{index===0?"다음 교차로":"이후 교차로"}</p><p className="truncate text-sm font-bold text-foreground">{candidate.intersection.crsrdNm}</p></div><div className="flex shrink-0 flex-col items-end gap-1"><span className="text-sm font-black tabular-nums text-foreground">{formatRouteDistance(candidate.distanceMeters)}</span>{routeSignalSummary(candidate)}</div></div>)}</div>}<button type="button" disabled={!nextIntersection} onClick={onAdvanceNext} className="flex h-[50px] w-full shrink-0 items-center justify-center rounded-[16px] bg-slate-900 text-[15px] font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-35 dark:bg-white dark:text-slate-950">다음 교차로</button></section>;
 }
-
-function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersections: Array<{ intersection: Intersection; distanceMeters: number }>; now: number; receivedAtFor: (id: string) => number | null }) {
-  if (intersections.length === 0) return <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><div className="relative mb-5 grid size-20 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border-2 border-primary/20" /><span className="absolute inset-3 rounded-full bg-primary/10" /><span className="relative size-3 rounded-full bg-primary" /></div><h1 className="text-xl font-black">횡단보도 확인 중</h1><p className="mt-2 text-sm text-muted-foreground">실시간 보행 신호를 확인하고 있습니다</p></div>;
-  return <section aria-label="보행 집중 안내" className="mx-auto flex w-full max-w-2xl flex-col gap-3">
-    <p className="rounded-xl bg-muted px-4 py-3 text-center text-sm font-extrabold">현장 보행신호 우선 · 주변을 확인한 뒤 이동하세요</p>
-    {intersections.map(({ intersection, distanceMeters }) => {
-      const receivedAt = receivedAtFor(intersection.crsrdId);
-      const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
-      const signal = sourceSignals.find((entry) => entry.movement === "Pedestrian");
-      const waiting = !signal;
-      const allowed = signal?.state === "protected-Movement-Allowed";
-      const clearance = signal?.state === "protected-clearance";
-      const seconds = signal?.remainingSeconds;
-      const action = waiting ? "보행 신호 확인 중" : allowed ? "지금 건널 수 있어요" : clearance ? "보행 종료 · 대기" : "정지 · 기다리세요";
-      const extended = signal as (typeof signal & { estimated?: boolean; isEstimated?: boolean }) | undefined;
-      const estimated = Boolean(extended?.estimated || extended?.isEstimated);
-      const canCross = Boolean(receivedAt !== null && !estimated && !waiting && allowed);
-      const cardTone = estimated ? "border-amber-400 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/30" : canCross ? "border-emerald-400 bg-emerald-50/90 dark:border-emerald-700 dark:bg-emerald-950/35" : "border-rose-300 bg-rose-50/90 dark:border-rose-800 dark:bg-rose-950/30";
-      const actionTone = estimated ? "text-amber-800 dark:text-amber-200" : canCross ? "text-emerald-800 dark:text-emerald-200" : "text-rose-800 dark:text-rose-200";
-      return <article key={intersection.crsrdId} className={cn("rounded-3xl border-2 p-4 shadow-sm sm:p-5", cardTone)}>
-        <div className="flex min-w-0 items-center gap-2"><h2 className="min-w-0 flex-1 truncate text-lg font-black">{intersection.crsrdNm}</h2><span className="shrink-0 rounded-lg bg-background/70 px-3 py-1.5 text-sm font-black tabular-nums">{formatRouteDistance(distanceMeters)} 앞</span></div>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2"><span className={cn("text-center text-xl font-black tracking-tight", actionTone)}>{action}</span>{estimated && <span className="rounded-full border border-amber-400 bg-amber-50 px-2.5 py-1 text-[10px] font-black text-amber-800">추정</span>}</div>
-        {!waiting && seconds !== undefined && <div className={cn("mt-2 text-center text-2xl font-black tabular-nums", actionTone)}>{Math.max(0, Math.floor(seconds))}<span className="ml-1 text-sm">초</span></div>}
-        <p className="mt-2 text-center text-[11px] font-semibold text-muted-foreground">현장 보행 신호를 반드시 확인하세요</p>
-      </article>;
-    })}
-  </section>;
+function PedestrianFocusView({intersections,now,receivedAtFor}:{intersections:Array<{intersection:Intersection;distanceMeters:number}>;now:number;receivedAtFor:(id:string)=>number|null}){
+ if(intersections.length===0)return <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><div className="relative mb-5 grid size-20 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border border-primary/25"/><span className="relative size-3 rounded-full bg-primary"/></div><h1 className="text-xl font-black">보행 신호 확인 중</h1><p className="mt-2 text-sm text-muted-foreground">주변 횡단보도 신호를 확인하고 있습니다</p></div>;
+ return <section aria-label="보행 집중 안내" className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3"><p className="shrink-0 rounded-xl bg-card px-4 py-3 text-center text-sm font-extrabold text-foreground">현장 보행신호 우선 · 주변을 확인한 뒤 이동하세요</p>{intersections.map(({intersection,distanceMeters})=>{const at=receivedAtFor(intersection.crsrdId),signals=at===null?intersection.signals:getCountdownSignals(intersection.signals,at,now),signal=signals.find(s=>s.movement==="Pedestrian"),waiting=!signal,allowed=signal?.state==="protected-Movement-Allowed",clearance=signal?.state==="protected-clearance",seconds=signal?.remainingSeconds,ext=signal as (typeof signal&{estimated?:boolean;isEstimated?:boolean})|undefined,estimated=Boolean(ext?.estimated||ext?.isEstimated),canCross=Boolean(at!==null&&!estimated&&!waiting&&allowed),action=waiting?"보행 신호 확인 중":canCross?"지금 건너세요":clearance?"잠시 대기":"잠시 대기";return <article key={intersection.crsrdId} className={cn("min-h-[150px] rounded-[24px] p-4 shadow-sm sm:p-5",canCross?"bg-[#10B981] dark:bg-[#059669] text-white":"bg-white dark:bg-[#151821] text-foreground")}><div className="flex min-w-0 items-center gap-2"><h2 className="min-w-0 flex-1 truncate text-lg font-extrabold">{intersection.crsrdNm}</h2><span className={cn("shrink-0 text-[20px] font-black tabular-nums",canCross?"text-white":"text-blue-600 dark:text-blue-400")}>{formatRouteDistance(distanceMeters)}</span></div><div className="mt-5 flex flex-wrap items-center justify-center gap-2"><span className="text-center text-2xl font-black tracking-tight">{action}</span>{estimated&&<span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-black text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">추정</span>}</div>{!waiting&&seconds!==undefined&&<div className="mt-2 text-center text-2xl font-black tabular-nums">{Math.max(0,Math.floor(seconds))}<span className="ml-1 text-sm">초</span></div>}<p className={cn("mt-3 text-center text-[11px] font-semibold",canCross?"text-white/80":"text-muted-foreground")}>현장 보행 신호를 반드시 확인하세요</p></article>;})}</section>;
 }
-
 function App() {
   return <AuthProvider><ProtectedRoute><AppInner /></ProtectedRoute></AuthProvider>;
 }
