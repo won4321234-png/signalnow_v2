@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { Check, ChevronLeft, ChevronRight, Download, MapPin, Redo2, RotateCcw, Save, Search, Undo2, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useKakaoLoader } from "@/hooks/useKakaoLoader";
-import { configureTrafficRegion, fetchSelectedIntersectionSignals, loadIntersectionsForViewport } from "@/services/viewportTrafficService";
+import { configureTrafficRegion, fetchSelectedIntersectionSignals, loadIntersectionsForViewport, loadLiveSignalHealthForIntersections } from "@/services/viewportTrafficService";
 import { getRoadGeometry, type IntersectionRoadGeometry } from "@/services/roadGeometryService";
 import { intersectionLayoutRepository } from "@/services/intersectionLayoutRepository";
 import { TRAFFIC_REGIONS, type TrafficRegionId } from "@/data/regions";
@@ -135,8 +135,17 @@ export function IntersectionGroundTruthEditorV2() {
 
   const commitEdit = useCallback((next: ManualIntersectionLayout, direction = selectedDirection) => { if (!layout) return; setHistory((p) => [...p.slice(-39), { layout: structuredClone(layout), selectedDirection }]); setFuture([]); setLayout(next); setSaved(false); setSelectedDirection(direction); }, [layout, selectedDirection]);
 
-  const loadRegion = useCallback(async (nextRegion: TrafficRegionId) => { const request = ++requestRef.current; configureTrafficRegion(nextRegion); window.localStorage.setItem(REGION_STORAGE, nextRegion); setRegionId(nextRegion); setSelectedId(null); setLayout(null); setGeometry(null); setSignals([]); setSelectedDirection(null); setStatusMessage(`${TRAFFIC_REGIONS[nextRegion].name} 교차로 불러오는 중…`); try { const next = TRAFFIC_REGIONS[nextRegion]; const span = nextRegion === "ulsan" ? 0.22 : 0.18; const items = await loadIntersectionsForViewport({ south: next.center.lat - span, west: next.center.lng - span, north: next.center.lat + span, east: next.center.lng + span }); if (request !== requestRef.current) return; setIntersections(items); setStatusMessage(`${items.length}개 교차로 로드됨`); } catch (e) { if (request === requestRef.current) setStatusMessage(e instanceof Error ? e.message : "교차로 로드 실패"); } }, []);
+  const loadRegion = useCallback(async (nextRegion: TrafficRegionId) => { const request = ++requestRef.current; configureTrafficRegion(nextRegion); window.localStorage.setItem(REGION_STORAGE, nextRegion); setRegionId(nextRegion); setSelectedId(null); setLayout(null); setGeometry(null); setSignals([]); setSelectedDirection(null); setLiveSignalHealth({}); setStatusMessage(`${TRAFFIC_REGIONS[nextRegion].name} 교차로 불러오는 중…`); try { const next = TRAFFIC_REGIONS[nextRegion]; const span = nextRegion === "ulsan" ? 0.22 : 0.18; const items = await loadIntersectionsForViewport({ south: next.center.lat - span, west: next.center.lng - span, north: next.center.lat + span, east: next.center.lng + span }); if (request !== requestRef.current) return; setIntersections(items); setStatusMessage(`${items.length}개 교차로 로드됨`); } catch (e) { if (request === requestRef.current) setStatusMessage(e instanceof Error ? e.message : "교차로 로드 실패"); } }, []);
   useEffect(() => { void loadRegion(regionId); }, [loadRegion, regionId]);
+  useEffect(() => {
+    if (!intersections.length) return;
+    let active = true;
+    void loadLiveSignalHealthForIntersections(intersections.map((item) => item.crsrdId))
+      .then((health) => { if (active) setLiveSignalHealth(health); })
+      .catch((error) => { if (active) setStatusMessage(error instanceof Error ? `실시간 신호 상태 조회 실패 · ${error.message}` : "실시간 신호 상태 조회 실패"); });
+    return () => { active = false; };
+  }, [intersections]);
+
 
   const selectIntersection = useCallback(async (intersection: Intersection) => {
     const request = ++requestRef.current; setSelectedId(intersection.crsrdId); setSelectedDirection(null); setGeometry(null); setAnalysisLoading(false); setPlacingDirection(null); setStatusMessage("KLID signal 불러오는 중…");
