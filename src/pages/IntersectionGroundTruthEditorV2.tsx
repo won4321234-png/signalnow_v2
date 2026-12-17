@@ -251,7 +251,7 @@ export function IntersectionGroundTruthEditorV2() {
           const response = await fetch("/api/admin/ground-truth", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Token": token }, body: JSON.stringify(payload), cache: "no-store" });
           if (!response.ok) throw new Error(response.status === 503 ? "Supabase 저장소 연결을 확인하세요." : `HTTP ${response.status}`);
           const result = await response.json() as { restored?: number };
-          const localResult = intersectionLayoutRepository.importAll(payload);
+          const localResult = intersectionLayoutRepository.importAll(payload, { persist: false });
           if (localResult.errors.length) throw new Error(localResult.errors.slice(0, 4).join(" "));
           refresh(); if (selectedId) setLayout(intersectionLayoutRepository.get(selectedId));
           setImportMessage(`${result.restored ?? localResult.imported}개 Ground Truth DB 복원 완료`);
