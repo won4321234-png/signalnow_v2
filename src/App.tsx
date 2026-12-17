@@ -203,7 +203,7 @@ function AppInner() {
     }
   }, []);
 
-  useEffect(() => { configureTrafficRegion(regionId, detectedRegion?.districtCode); }, [regionId, detectedRegion?.districtCode]);
+  useEffect(() => { configureTrafficRegion(regionId); }, [regionId, detectedRegion?.districtCode]);
   useEffect(() => {
     if (!activeLocation || activeLocation.accuracy > 500) return;
     const previous = regionLookupPositionRef.current;
@@ -226,12 +226,12 @@ function AppInner() {
         if(nextId!==currentRegionIdRef.current || districtChanged){
           currentRegionIdRef.current=nextId;
           if(nextId!==regionId){setRegionId(nextId);window.localStorage.setItem("signalnow-region",nextId);}
-          configureTrafficRegion(nextId,result.districtCode); spokenIntersectionIdsRef.current.clear(); viewportRequestRef.current++; signalRequestRef.current++;
+          configureTrafficRegion(nextId); spokenIntersectionIdsRef.current.clear(); viewportRequestRef.current++; signalRequestRef.current++;
           signalDataRef.current.clear(); signalReceivedAtRef.current.clear(); signalRefreshRetryRef.current.clear(); signalRouteRequestRef.current.clear();
           groundTruthRequestRef.current.clear(); groundTruthResolvedRef.current.clear(); selectionMemoryRef.current={lockedIntersectionId:null};
           locationViewportRef.current=null;
           setIntersections([]); setGroundTruthLayouts({}); setSearchIntersections([]); setSearchReady(false); setSelectedId(null); setSignalStatus({}); setStatus("idle");
-        } else configureTrafficRegion(nextId,result.districtCode);
+        } else configureTrafficRegion(nextId);
       })
       .catch(()=>{ if(sequence===regionLookupSequenceRef.current) regionLookupPositionRef.current=null; /* Location enrichment is optional; retain the last working region. */ })
       .finally(()=>{window.clearTimeout(timer);if(regionLookupControllerRef.current===controller)regionLookupControllerRef.current=null;});
