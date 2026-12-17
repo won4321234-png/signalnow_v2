@@ -3,6 +3,15 @@ import { supabase } from "../_lib/supabase.js";
 type Request = { method?: string; headers?: Record<string, string | string[] | undefined> };
 type Response = { status: (code: number) => Response; setHeader: (name: string, value: string) => Response; json: (body: unknown) => void };
 function reply(res: Response, status: number, body: unknown) { return res.status(status).setHeader("Cache-Control", "no-store, max-age=0").json(body); }
+const healthBuckets = new Map<string, { startedAt: number; count: number }>();
+function allowHealthCheck(req: Request): boolean {
+  const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(raw) ? raw[0] : raw;
+  const ip = String(forwarded ?? "unknown").split(",")[0].trim() || "unknown";
+  const now = Date.now(); const current = healthBuckets.get(ip);
+  if (!current || now - current.startedAt >= 60_000) { healthBuckets.set(ip, { startedAt: now, count: 1 }); return true; }
+  if (current.count >= 30) return false; current.count += 1; return true;
+}
 function sameOrigin(req: Request): boolean {
   const rawOrigin = req.headers?.origin; if (!rawOrigin) return true;
   const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
@@ -22,6 +31,7 @@ import { timingSafeEqual } from "node:crypto";
 export default async function handler(req: Request, res: Response) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return reply(res, 405, { ok: false, error: "Method not allowed" }); }
   if (!sameOrigin(req)) return reply(res, 403, { ok: false, error: "Cross-origin request denied" });
+  if (!allowHealthCheck(req)) return reply(res, 429, { ok: false, error: "Health check rate limit exceeded" });
   if (!authorized(req)) return reply(res, process.env.SIGNALNOW_ADMIN_TOKEN ? 401 : 503, { ok: false, error: "Admin authorization required" });
   if (!supabase) return reply(res, 503, { ok: false, status: "disconnected", error: "Supabase environment is not configured" });
   try {
