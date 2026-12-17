@@ -6,6 +6,7 @@ import App from "./App.tsx"
 import { ThemeProvider } from "@/components/theme-provider.tsx"
 import { IntersectionGroundTruthEditorV2WithPreview } from "@/pages/IntersectionGroundTruthEditorV2WithPreview"
 import { SignalNavigationPage } from "@/pages/SignalNavigationPage"
+import { LegalPages } from "@/pages/LegalPages"
 
 function AdminEditorGate() {
   const [token, setToken] = useState(() => window.sessionStorage.getItem("signalnow-admin-token") ?? "");
@@ -31,14 +32,13 @@ function AdminEditorGate() {
 }
 
 function Root() {
-  const path = window.location.pathname
-  if (path === "/admin/intersections" || path === "/intersection-editor") {
-    return <AdminEditorGate />
-  }
-  if (path === "/navigation" || path === "/signal-navigation") {
-    return <SignalNavigationPage />
-  }
-  return <App />
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/terms") return <LegalPages kind="terms" />;
+  if (path === "/privacy") return <LegalPages kind="privacy" />;
+  if (path === "/location-terms") return <LegalPages kind="location-terms" />;
+  if (path === "/admin/intersections" || path === "/intersection-editor") return <AdminEditorGate />;
+  if (path === "/navigation" || path === "/signal-navigation") return <SignalNavigationPage />;
+  return <App />;
 }
 
 createRoot(document.getElementById("root")!).render(
