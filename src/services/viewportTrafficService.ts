@@ -26,6 +26,7 @@ const signalPagePromiseCache = new Map<number, Promise<TrafficApiPageResult<Klid
 const signalMatchPageCache = new Map<string, number>();
 let signalTotalPages = 0;
 let totalPages = 0;
+let regionIntersectionTotalCount: number | null = null;
 let nextPage = 1;
 const debugEnabled = () => new URLSearchParams(window.location.search).get("debug") === "1";
 const debugLog = (message: string, data: Record<string, unknown>) => { if (debugEnabled()) console.log(`[SignalNow debug] ${message}`, data); };
@@ -85,6 +86,7 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
           if (generation !== regionGeneration || regionId !== activeRegionId) return [];
           debugLog("intersection region-filter fallback", { region: regionId, requestedStdgCd: region.stdgCd, fallbackTotalCount: unscoped.totalCount, fallbackItemCount: unscoped.items.length, via: unscoped.debug.via });
           if (toNumber(unscoped.totalCount) > 0 || unscoped.items.length > 0) {
+            regionIntersectionTotalCount = toNumber(unscoped.totalCount);
             activeQueryStdgCd = "ALL";
             queryStdgCd = "ALL";
             page = unscoped;
@@ -94,6 +96,7 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
         }
       }
       const reportedTotalCount = toNumber(page.totalCount);
+      regionIntersectionTotalCount = reportedTotalCount;
       if (reportedTotalCount > 0) totalPages = Math.max(totalPages, Math.ceil(reportedTotalCount / INTERSECTION_PAGE_ROWS));
       raw = page.items.filter((item): item is KlidIntersectionRecord => Boolean(item));
       if (reportedTotalCount === 0 && raw.length < INTERSECTION_PAGE_ROWS) totalPages = Math.max(totalPages, pageNo);
@@ -110,8 +113,9 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
   try { return await request; }
   finally { if (intersectionPageInFlight === request) intersectionPageInFlight = null; }
 }
-export function configureTrafficRegion(regionId: TrafficRegionId, stdgCd?: string): void { const nextStdgCd = stdgCd && /^\\d{10}$/.test(stdgCd) ? stdgCd : TRAFFIC_REGIONS[regionId].stdgCd; if (activeRegionId === regionId && activeQueryStdgCd === nextStdgCd) return; activeRegionId = regionId; activeQueryStdgCd = nextStdgCd; regionGeneration += 1; intersectionPageInFlight = null; pageCache.clear(); intersectionCache.clear(); viewportCache.clear(); viewportPromiseCache.clear(); signalCache.clear(); signalPromiseCache.clear(); signalPageCache.clear(); signalPagePromiseCache.clear(); signalMatchPageCache.clear(); signalTotalPages = 0; totalPages = 0; nextPage = 1; debugLog("traffic region changed", { regionId, stdgCd: activeQueryStdgCd }); }
+export function configureTrafficRegion(regionId: TrafficRegionId, stdgCd?: string): void { const nextStdgCd = stdgCd && /^\\d{10}$/.test(stdgCd) ? stdgCd : TRAFFIC_REGIONS[regionId].stdgCd; if (activeRegionId === regionId && activeQueryStdgCd === nextStdgCd) return; activeRegionId = regionId; activeQueryStdgCd = nextStdgCd; regionGeneration += 1; intersectionPageInFlight = null; pageCache.clear(); intersectionCache.clear(); viewportCache.clear(); viewportPromiseCache.clear(); signalCache.clear(); signalPromiseCache.clear(); signalPageCache.clear(); signalPagePromiseCache.clear(); signalMatchPageCache.clear(); signalTotalPages = 0; totalPages = 0; regionIntersectionTotalCount = null; nextPage = 1; debugLog("traffic region changed", { regionId, stdgCd: activeQueryStdgCd }); }
 export function getTrafficRegion(): TrafficRegionId { return activeRegionId; }
+export function getTrafficRegionIntersectionCount(): number | null { return regionIntersectionTotalCount; }
 /** Geometry-only viewport loading. Live signal polling is exclusively keyed by a selected intersection or the first three forward-route intersections in App. */
 export async function loadIntersectionsForViewport(viewport: Viewport, options: IntersectionLoadOptions = {}): Promise<Intersection[]> {
   const isGroundTruthAdmin = window.location.pathname === "/admin/intersections" || window.location.pathname === "/intersection-editor";
@@ -144,6 +148,7 @@ export async function loadIntersectionsForViewport(viewport: Viewport, options: 
           numOfRows: INTERSECTION_PAGE_ROWS,
         });
         reportedTotalCount = toNumber(page.totalCount);
+        regionIntersectionTotalCount = reportedTotalCount;
         raw = page.items.filter((item): item is KlidIntersectionRecord => Boolean(item));
         pageCache.set(pageNo, raw);
         if (reportedTotalCount > 0) knownTotalPages = Math.max(knownTotalPages, Math.ceil(reportedTotalCount / INTERSECTION_PAGE_ROWS));
