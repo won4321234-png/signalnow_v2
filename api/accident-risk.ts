@@ -5,7 +5,7 @@ const API_URL = "https://apis.data.go.kr/B552061/accidentRiskArea/getRestAcciden
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000, REQUEST_TIMEOUT_MS = 9_000, RATE_WINDOW_MS = 60_000, RATE_MAX = 12;
 const cache = new Map<string, { expiresAt: number; areas: RiskArea[]; year: string }>();
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
-const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","42","43","44","45","46","47","48","50","51","52","12"]);
+const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","43","44","46","47","48","50","51","52"]);
 function json(res: Response, status: number, body: unknown) { res.status(status).setHeader("Cache-Control", "no-store, max-age=0").json(body); }
 function clientIp(req: Request): string {
   const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"], value = Array.isArray(raw) ? raw[0] : raw;
