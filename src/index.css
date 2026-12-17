@@ -54,10 +54,10 @@
 :root {
   --radius: 0.75rem;
 
-  --background: oklch(0.978 0.004 247);
-  --foreground: oklch(0.18 0.022 265);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.022 265);
+  --background: #F2F4F6;
+  --foreground: #111827;
+  --card: #FFFFFF;
+  --card-foreground: #111827;
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.18 0.022 265);
   --primary: oklch(0.52 0.255 264);
@@ -114,10 +114,10 @@
 }
 
 .dark {
-  --background: oklch(0.148 0.018 255);
-  --foreground: oklch(0.96 0 0);
-  --card: oklch(0.195 0.016 255);
-  --card-foreground: oklch(0.96 0 0);
+  --background: #0A0B0E;
+  --foreground: #F9FAFB;
+  --card: #151821;
+  --card-foreground: #F9FAFB;
   --popover: oklch(0.23 0.016 255);
   --popover-foreground: oklch(0.96 0 0);
   --primary: oklch(0.60 0.225 264);
