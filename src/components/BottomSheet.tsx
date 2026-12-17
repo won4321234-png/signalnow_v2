@@ -5,13 +5,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
-  Activity,
   Bookmark,
   ChevronDown,
-  Clock,
   History,
   Info,
-  Share2,
   Star,
   X,
 } from "lucide-react";
@@ -24,12 +21,14 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorView } from "@/components/ErrorView";
 import { LoadingState } from "@/components/LoadingState";
 import { RecentIntersections } from "@/components/RecentIntersections";
-import { TrafficSignalCard } from "@/components/TrafficSignalCard";
+import { MOVEMENT_LABELS_KO, PHASE_LABELS, SIGNAL_BG_CLASS, phaseColor } from "@/lib/signal";
 import { estimatePedestrianSignal } from "@/services/pedestrianSignalEstimationService";
 import { snapHeightPx, useBottomSheet, type SheetSnap } from "@/hooks/use-bottom-sheet";
-import type { ApproachDirection, DataStatus, Intersection, ViewMode } from "@/types/traffic";
+import type { DataStatus, Intersection, ViewMode } from "@/types/traffic";
 
 interface BottomSheetProps {
+  liveSignalReceived: boolean;
+  favoriteIntersections: Intersection[];
   open: boolean;
   intersection: Intersection | null;
   status: DataStatus;
@@ -44,35 +43,12 @@ interface BottomSheetProps {
   onRetry?: () => void;
 }
 
-const DIRECTION_ORDER: ApproachDirection[] = ["North", "East", "South", "West", "NorthEast", "SouthEast", "SouthWest", "NorthWest"];
-type TabId = "info" | "flow" | "favorites" | "history";
+type TabId = "info" | "favorites" | "history";
 const TABS: { id: TabId; label: string; icon: typeof Info }[] = [
   { id: "info", label: "정보", icon: Info },
-  { id: "flow", label: "교통흐름", icon: Activity },
   { id: "favorites", label: "즐겨찾기", icon: Bookmark },
-  { id: "history", label: "이력", icon: History },
+  { id: "history", label: "최근 이력", icon: History },
 ];
-
-function relativeAgo(updatedAt: string): string {
-  const value = updatedAt.trim();
-  if (!value) return "업데이트 시각 확인 불가";
-  let timestamp: number;
-  if (/^\\d{10}$/.test(value)) timestamp = Number(value) * 1000;
-  else if (/^\\d{13}$/.test(value)) timestamp = Number(value);
-  else if (/^\\d{14}$/.test(value)) {
-    const iso = value.slice(0, 4) + "-" + value.slice(4, 6) + "-" + value.slice(6, 8) + "T" + value.slice(8, 10) + ":" + value.slice(10, 12) + ":" + value.slice(12, 14);
-    timestamp = Date.parse(iso);
-  } else timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp) || timestamp - Date.now() > 60_000) return "업데이트 시각 확인 불가";
-  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (seconds < 5) return "방금 전";
-  if (seconds < 60) return seconds + "초 전";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return minutes + "분 전";
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours + "시간 전";
-  return Math.floor(hours / 24) + "일 전";
-}
 
 function PedestrianEstimateCard({ intersection }: { intersection: Intersection }) {
   const estimate = estimatePedestrianSignal(intersection.crsrdId, intersection.signals);
@@ -99,7 +75,7 @@ function PedestrianEstimateCard({ intersection }: { intersection: Intersection }
   );
 }
 
-export function BottomSheet({ open, intersection, status, signalLoading, viewMode, favorites, recent, onToggleFavorite, onSelectRecent, onClearRecent, onClose, onRetry }: BottomSheetProps) {
+export function BottomSheet({ open, intersection, status, signalLoading, viewMode, favorites, favoriteIntersections, liveSignalReceived, recent, onToggleFavorite, onSelectRecent, onClearRecent, onClose, onRetry }: BottomSheetProps) {
   const { snap, liveHeightPx, isDragging, setSnap, onDragStart, onDragMove, onDragEnd } = useBottomSheet({ open, initialSnap: "partial" });
   const [tab, setTab] = useState<TabId>("info");
   const currentHeightPx = liveHeightPx ?? snapHeightPx(snap, typeof window === "undefined" ? 0 : window.innerHeight);
@@ -128,7 +104,8 @@ export function BottomSheet({ open, intersection, status, signalLoading, viewMod
   const actualPedestrianSignals = intersection?.signals.filter((signal) => signal.movement === "Pedestrian") ?? [];
   const hasActualPedestrianSignals = actualPedestrianSignals.length > 0;
   const modeSignals = intersection ? intersection.signals.filter((signal) => viewMode === "pedestrian" ? signal.movement === "Pedestrian" : signal.movement !== "Pedestrian") : [];
-  const groupedModeSignals: Record<ApproachDirection, Intersection["signals"]> = modeSignals.reduce<Record<ApproachDirection, Intersection["signals"]>>((acc, signal) => { (acc[signal.direction] ??= []).push(signal); return acc; }, { North: [], East: [], South: [], West: [], NorthEast: [], SouthEast: [], SouthWest: [], NorthWest: [] });
+  const movementOrder = ["Straight", "Left Turn", "Right Turn", "U Turn", "Pedestrian", "Bus", "Bicycle"];
+  const groupedModeSignals = movementOrder.map((movement) => ({ movement, signals: modeSignals.filter((signal) => signal.movement === movement) })).filter((group) => group.signals.length > 0);
   const isFav = intersection ? favorites.has(intersection.crsrdId) : false;
 
   const renderInfoContent = () => {
@@ -142,22 +119,33 @@ export function BottomSheet({ open, intersection, status, signalLoading, viewMod
         <div className="flex flex-col gap-4">
           {signalLoading ? <LoadingState /> : pedestrianFallback ? <PedestrianEstimateCard intersection={intersection} /> : modeSignals.length === 0 ? (
             <div className="rounded-2xl border border-border/15 bg-muted/30 px-4 py-5 text-center text-sm font-medium text-muted-foreground" role="status" aria-live="polite">{viewMode === "pedestrian" ? "보행 신호 데이터 없음" : "데이터 없음"}</div>
-          ) : DIRECTION_ORDER.map((direction, index) => {
-            const signals = groupedModeSignals[direction];
-            if (!signals || signals.length === 0) return null;
-            return <div key={direction}>{index > 0 && <Separator className="my-6 border-border/15" />}<TrafficSignalCard direction={direction} signals={signals} index={index + 1} viewMode={viewMode} /></div>;
-          })}
+          ) : groupedModeSignals.map(({ movement, signals }, index) => (
+            <section key={movement} className="min-w-0">
+              {index > 0 && <Separator className="my-4 border-border/15" />}
+              <h3 className="mb-3 px-1 text-sm font-extrabold text-foreground">{MOVEMENT_LABELS_KO[signals[0].movement]}</h3>
+              <div className="flex flex-col gap-2">
+                {signals.map((signal, signalIndex) => {
+                  const color = phaseColor(signal.state);
+                  return <div key={`${signal.movement}-${signal.direction}-${signalIndex}`} className="flex min-w-0 items-center gap-3 rounded-xl border border-border/20 bg-muted/20 px-3 py-3">
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold">진행 신호</span>
+                    <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold text-white", SIGNAL_BG_CLASS[color])}>{PHASE_LABELS[signal.state]}</span>
+                    <span className="w-9 shrink-0 text-right text-lg font-extrabold tabular-nums">{signal.remainingSeconds === undefined ? "—" : Math.max(0, Math.floor(signal.remainingSeconds))}</span>
+                    {signal.remainingSeconds !== undefined && <span className="-ml-2 text-[10px] text-muted-foreground">초</span>}
+                  </div>;
+                })}
+              </div>
+            </section>
+          ))}
         </div>
       </div>
     );
   };
 
-  const renderFlowContent = () => <div className="flex flex-col items-center justify-center gap-3 py-16 text-center"><Activity className="size-10 text-muted-foreground/40" /><p className="text-sm font-medium text-muted-foreground">교통흐름 분석 기능이 준비 중입니다</p></div>;
-  const renderFavoritesContent = () => <div className="flex flex-col items-center justify-center gap-3 py-16 text-center"><Bookmark className="size-10 text-muted-foreground/40" /><p className="text-sm font-medium text-muted-foreground">즐겨찾기한 교차로가 없습니다</p></div>;
+  const renderFavoritesContent = () => favoriteIntersections.length === 0 ? <div className="flex flex-col items-center justify-center gap-3 py-16 text-center"><Bookmark className="size-10 text-muted-foreground/40" /><p className="text-sm font-medium text-muted-foreground">즐겨찾기한 교차로가 없습니다</p></div> : <div className="flex flex-col gap-1 px-4 py-3">{favoriteIntersections.map((item) => <button key={item.crsrdId} type="button" onClick={() => onSelectRecent(item.crsrdId)} className="flex min-h-12 items-center gap-3 rounded-xl px-3 text-left hover:bg-accent/60"><Star className="size-4 shrink-0 fill-current text-amber-500" /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{item.crsrdNm}</span><span className="text-xs text-muted-foreground">열기</span></button>)}</div>;
   const renderHistoryContent = () => recent.length === 0 ? <div className="flex flex-col items-center justify-center gap-3 py-16 text-center"><History className="size-10 text-muted-foreground/40" /><p className="text-sm font-medium text-muted-foreground">최근 본 교차로가 없습니다</p></div> : <div className="px-5 py-5"><RecentIntersections recent={recent} onSelect={onSelectRecent} onClear={onClearRecent} /></div>;
-  const renderContent = () => { switch (tab) { case "info": return renderInfoContent(); case "flow": return renderFlowContent(); case "favorites": return renderFavoritesContent(); case "history": return renderHistoryContent(); } };
+  const renderContent = () => { switch (tab) { case "info": return renderInfoContent(); case "favorites": return renderFavoritesContent(); case "history": return renderHistoryContent(); } };
 
-  const renderHeader = (compact = false) => <div className={cn("sticky top-0 z-10 glass-heavy", compact ? "px-5 pt-2 pb-2" : "px-5 pt-4 pb-3.5")}><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 flex-col gap-1"><h2 className={cn("truncate font-bold tracking-tight text-foreground", compact ? "text-sm" : "text-xl")}>{intersection ? intersection.crsrdNm : "교통 신호"}</h2>{intersection && !compact && <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><Clock className="size-3" /><span>마지막 업데이트 {relativeAgo(intersection.updatedAt)}</span></div>}</div><div className="flex shrink-0 items-center gap-0.5">{intersection && <><Button variant="ghost" size="icon-sm" aria-label={isFav ? "즐겨찾기 삭제" : "즐겨찾기 추가"} onClick={() => onToggleFavorite(intersection.crsrdId)} className={cn("transition-all duration-250 active:scale-90 hover:bg-accent", isFav ? "text-signal-yellow hover:text-signal-yellow" : "text-muted-foreground")}><Star className={cn("size-4 transition-all", isFav && "fill-current animate-star-pop")} /></Button><Button variant="ghost" size="icon-sm" aria-label="교차로 공유" onClick={() => {}} className="text-muted-foreground transition-all duration-250 active:scale-90 hover:bg-accent hover:text-foreground"><Share2 className="size-4" /></Button></>}<Button variant="ghost" size="icon-sm" aria-label="패널 닫기" onClick={onClose} className="shrink-0 -mr-1.5 text-muted-foreground transition-all duration-250 active:scale-90 hover:bg-accent hover:text-foreground"><X className="size-4" /></Button></div></div></div>;
+  const renderHeader = (compact = false) => <div className={cn("sticky top-0 z-10 glass-heavy", compact ? "px-4 pt-2 pb-2" : "px-4 pt-2 pb-3")}><div className="flex min-h-11 items-center justify-between gap-2"><div className="flex min-w-0 flex-1 flex-col gap-1"><h2 className={cn("truncate font-bold tracking-tight text-foreground", compact ? "text-sm" : "text-lg")}>{intersection ? intersection.crsrdNm : "교통 신호"}</h2>{liveSignalReceived && !compact && <span className="inline-flex w-fit items-center gap-1.5 text-[11px] font-bold text-emerald-700"><span className="size-1.5 rounded-full bg-emerald-500" />실시간</span>}</div><div className="flex shrink-0 items-center gap-1">{intersection && <Button variant="ghost" size="icon" aria-label={isFav ? "즐겨찾기 삭제" : "즐겨찾기 추가"} onClick={() => onToggleFavorite(intersection.crsrdId)} className={cn("h-11 w-11 min-h-11 min-w-11 transition-all active:scale-95 hover:bg-accent", isFav ? "text-amber-500 hover:text-amber-500" : "text-muted-foreground")}><Star className={cn("size-5", isFav && "fill-current")} /></Button>}<Button variant="ghost" size="icon" aria-label="패널 닫기" onClick={onClose} className="h-11 w-11 min-h-11 min-w-11 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"><X className="size-5" /></Button></div></div></div>;
 
   const renderTabBar = () => <div className="flex shrink-0 items-center border-t border-border/15 glass-heavy">{TABS.map((item) => { const active = tab === item.id; const Icon = item.icon; return <button key={item.id} type="button" onClick={() => setTab(item.id)} className={cn("flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold transition-all duration-200", active ? "text-foreground" : "text-muted-foreground/60 hover:text-muted-foreground")}><Icon className={cn("size-4 transition-transform duration-200", active && "scale-110")} />{item.label}</button>; })}</div>;
   const renderSnapDots = () => <div className="flex items-center justify-center gap-2 pb-2">{(["collapsed", "partial", "full"] as SheetSnap[]).map((sheetSnap) => <button key={sheetSnap} type="button" aria-label={`패널 높이 ${sheetSnap}`} onClick={() => setSnap(sheetSnap)} className={cn("h-1.5 rounded-full transition-all duration-250 ease-out", snap === sheetSnap ? "w-6 bg-foreground/40" : "w-1.5 bg-foreground/15 hover:bg-foreground/30")} />)}</div>;
@@ -166,7 +154,7 @@ export function BottomSheet({ open, intersection, status, signalLoading, viewMod
     <div className={cn("lg:hidden", open ? "pointer-events-auto" : "pointer-events-none")} aria-hidden={!open}>
       <div className={cn("fixed inset-0 z-30 bg-black/20 backdrop-blur-[1px] transition-opacity duration-300 lg:hidden", snap === "full" && open ? "opacity-100" : "opacity-0")} onClick={onClose} aria-hidden="true" />
       <div role="dialog" aria-modal="false" aria-label="교통 신호 정보" style={{ height: open ? `${currentHeightPx}px` : undefined, transition: isDragging ? "none" : "height 380ms cubic-bezier(0.32, 0.72, 0, 1)" }} className={cn("fixed inset-x-0 bottom-0 z-40 flex max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col overflow-hidden rounded-t-[2rem] border-t border-border/20 bg-card elevation-5 pb-[env(safe-area-inset-bottom)]", open ? "translate-y-0" : "translate-y-full")}>
-        <div onPointerDown={handlePointerDown} className="flex shrink-0 cursor-grab touch-none flex-col items-center gap-2 px-4 pt-3 pb-1.5 active:cursor-grabbing"><span className="h-1.5 w-10 rounded-full bg-foreground/15 transition-colors active:bg-foreground/30" />{snap !== "collapsed" && renderSnapDots()}</div>
+        <div onPointerDown={handlePointerDown} className="flex shrink-0 cursor-grab touch-none flex-col items-center gap-2 px-4 pt-3 pb-1.5 active:cursor-grabbing"><span className="h-1 w-10 rounded-full bg-slate-300" />{snap !== "collapsed" && renderSnapDots()}</div>
         {snap === "collapsed" ? <button type="button" aria-label="패널 펼치기" onClick={() => setSnap("partial")} className="flex flex-1 flex-col justify-center px-5 pb-3 text-left">{renderHeader(true)}</button> : <>{renderHeader()}<ScrollArea className="min-h-0 flex-1 overflow-hidden">{renderContent()}</ScrollArea>{renderTabBar()}<button type="button" aria-label="패널 접기" onClick={() => setSnap("collapsed")} className="flex shrink-0 items-center justify-center gap-1.5 border-t border-border/15 py-3 text-xs font-semibold text-muted-foreground transition-colors duration-200 hover:bg-accent"><ChevronDown className="size-4" />접기</button></>}
       </div>
     </div>
