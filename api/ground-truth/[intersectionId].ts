@@ -59,6 +59,18 @@ function normalizeIntersectionId(value: string): string {
   return value.trim();
 }
 
+const writeBuckets = new Map<string, { startedAt: number; count: number }>();
+function allowWrite(req: Request): boolean {
+  const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(raw) ? raw[0] : raw;
+  const ip = String(forwarded ?? "unknown").split(",")[0].trim() || "unknown";
+  const now = Date.now();
+  if (writeBuckets.size > 2000) for (const [key, value] of writeBuckets) if (now - value.startedAt >= 60_000) writeBuckets.delete(key);
+  const current = writeBuckets.get(ip);
+  if (!current || now - current.startedAt >= 60_000) { writeBuckets.set(ip, { startedAt: now, count: 1 }); return true; }
+  if (current.count >= 30) return false;
+  current.count += 1; return true;
+}
 function isAuthorizedAdmin(req: Request): boolean {
   const expected = process.env.SIGNALNOW_ADMIN_TOKEN?.trim() ?? "";
   if (!expected) return false;
@@ -127,6 +139,7 @@ export default async function handler(req: Request, res: Response) {
 
   if (req.method === "PUT") {
     if (!isAuthorizedAdmin(req)) return jsonResponse(res, process.env.SIGNALNOW_ADMIN_TOKEN ? 401 : 503, { error: "Ground Truth admin authorization required" });
+    if (!allowWrite(req)) return jsonResponse(res, 429, { error: "Ground Truth write rate limit exceeded" });
     if (!supabase) {
       console.error("[ground-truth] PUT failed: Supabase environment is not configured", { intersectionId });
       return jsonResponse(res, 503, { error: "Ground Truth storage is unavailable" });
