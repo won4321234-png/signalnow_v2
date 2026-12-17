@@ -46,9 +46,9 @@ function RegionSelect({ region, regions, onRegionChange }: { region: TrafficRegi
       <select value={region.id} onChange={(event) => {
         const nextId = event.target.value as TrafficRegionId;
         const nextRegion = regions.find((item) => item.id === nextId);
-        if (nextRegion?.availability === "active") onRegionChange(nextId);
+        if (nextRegion) onRegionChange(nextId);
       }} className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-foreground outline-none">
-        {regions.map((item) => <option key={item.id} value={item.id} disabled={item.availability !== "active"}>{item.name} · {item.statusLabel}</option>)}
+        {regions.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.statusLabel}</option>)}
       </select>
     </label>
   );
