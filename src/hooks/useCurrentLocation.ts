@@ -129,12 +129,14 @@ export function useCurrentLocation(): UseCurrentLocationResult {
 
     const handleSuccess = (pos: GeolocationPosition) => {
       const accuracy = Number(pos.coords.accuracy);
+      const rawSpeedMps = pos.coords.speed;
+      const safeSpeedMps = typeof rawSpeedMps === "number" && Number.isFinite(rawSpeedMps) && rawSpeedMps >= 0 ? rawSpeedMps : 0;
       const coords: GeoCoords = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accuracy: Number.isFinite(accuracy) ? accuracy : Number.POSITIVE_INFINITY,
         heading: Number.isFinite(pos.coords.heading ?? NaN) ? pos.coords.heading : null,
-        speedMps: Number.isFinite(pos.coords.speed ?? NaN) ? Math.max(0, pos.coords.speed ?? 0) : 0,
+        speedMps: safeSpeedMps,
       };
       setLocation(coords);
       setLoading(false);
