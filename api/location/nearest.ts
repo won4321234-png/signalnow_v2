@@ -1,4 +1,4 @@
-type Request = { method?: string; query: Record<string, unknown>; body?: unknown };
+type Request = { method?: string; query: Record<string, unknown>; body?: unknown; headers?: Record<string, string | string[] | undefined> };
 type Response = { status: (code: number) => Response; setHeader: (name: string, value: string) => Response; json: (body: unknown) => void };
 
 type IntersectionRecord = { crsrdId?: string; crsrdNm?: string; mapCtptIntLat?: string | number; mapCtptIntLot?: string | number };
@@ -11,10 +11,30 @@ const MAX_PAGES = 100;
 const PAGE_SIZE = 100;
 const DATA_CACHE_TTL_MS = 5 * 60 * 1000;
 const intersectionCache = new Map<string, { expiresAt: number; items: IntersectionRecord[] }>();
+const rateBuckets = new Map<string, { startedAt: number; count: number }>();
 const inFlightCache = new Map<string, Promise<IntersectionRecord[]>>();
 const SUPPORTED_REGIONS = new Set(["1100000000", "3100000000"]);
 
 function jsonResponse(res: Response, status: number, body: unknown): void { res.status(status).setHeader("Cache-Control", "no-store, max-age=0").json(body); }
+function allowRequest(req: Request): boolean {
+  const now = Date.now();
+  const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(raw) ? raw[0] : raw;
+  const key = String(forwarded ?? "unknown").split(",")[0].trim() || "unknown";
+  if (rateBuckets.size > 3000) for (const [bucketKey, bucket] of rateBuckets) if (now - bucket.startedAt >= 60_000) rateBuckets.delete(bucketKey);
+  const current = rateBuckets.get(key);
+  if (!current || now - current.startedAt >= 60_000) { rateBuckets.set(key, { startedAt: now, count: 1 }); return true; }
+  if (current.count >= 30) return false;
+  current.count += 1; return true;
+}
+function sameOrigin(req: Request): boolean {
+  const raw = req.headers?.origin; if (!raw) return true;
+  const origin = Array.isArray(raw) ? raw[0] : raw;
+  const hostRaw = req.headers?.["x-forwarded-host"] ?? req.headers?.host;
+  const host = Array.isArray(hostRaw) ? hostRaw[0] : hostRaw;
+  if (!host) return false;
+  try { return new URL(origin).host.toLowerCase() === host.toLowerCase(); } catch { return false; }
+}
 function numberParam(value: unknown): number | null { const parsed = typeof value === "number" ? value : Number(value); return Number.isFinite(parsed) ? parsed : null; }
 function normalizeServiceKey(value: string): string { try { return decodeURIComponent(value.trim()); } catch { return value.trim(); } }
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number { const earthRadius = 6371000; const toRad = (value: number) => (value * Math.PI) / 180; const dLat = toRad(lat2 - lat1); const dLng = toRad(lng2 - lng1); const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2; return earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)); }
@@ -52,9 +72,11 @@ async function getIntersections(serviceKey: string, stdgCd: string): Promise<Int
 }
 
 export default async function handler(req: Request, res: Response) {
+  if (!sameOrigin(req)) return jsonResponse(res, 403, { error: "Cross-origin request denied" });
+  if (!allowRequest(req)) return jsonResponse(res, 429, { error: "Nearest-intersection rate limit exceeded" });
   if (req.method && req.method !== "GET") { res.setHeader("Allow", "GET"); return jsonResponse(res, 405, { error: "Method not allowed" }); }
   const lat = numberParam(req.query.lat); const lng = numberParam(req.query.lng); const accuracy = numberParam(req.query.accuracy); const stdgCd = typeof req.query.stdgCd === "string" ? req.query.stdgCd.trim() : "";
-  const serviceKey = process.env.TRAFFIC_API_SERVICE_KEY || process.env.TRAFFIC_API_KEY || process.env.VITE_TRAFFIC_API_KEY || process.env.VITE_DATA_API_SERVICE_KEY || "";
+  const serviceKey = process.env.TRAFFIC_API_SERVICE_KEY || process.env.TRAFFIC_API_KEY || "";
   if (lat === null || lat < -90 || lat > 90 || lng === null || lng < -180 || lng > 180) return jsonResponse(res, 400, { error: "Valid lat and lng are required" });
   if (!stdgCd || !SUPPORTED_REGIONS.has(stdgCd)) return jsonResponse(res, 400, { error: "Unsupported traffic region" });
   if (accuracy !== null && (accuracy < 0 || accuracy > 5000)) return jsonResponse(res, 400, { error: "Invalid location accuracy" });
