@@ -11,6 +11,18 @@ function authorized(req: Request): boolean {
   const a = Buffer.from(expected), b = Buffer.from(supplied);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+const backupBuckets = new Map<string, { startedAt: number; count: number }>();
+function allowBackupRequest(req: Request): boolean {
+  const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(raw) ? raw[0] : raw;
+  const ip = String(forwarded ?? "unknown").split(",")[0].trim() || "unknown";
+  const now = Date.now();
+  if (backupBuckets.size > 2000) for (const [key, value] of backupBuckets) if (now - value.startedAt >= 60_000) backupBuckets.delete(key);
+  const current = backupBuckets.get(ip);
+  if (!current || now - current.startedAt >= 60_000) { backupBuckets.set(ip, { startedAt: now, count: 1 }); return true; }
+  if (current.count >= 12) return false;
+  current.count += 1; return true;
+}
 function sameOrigin(req: Request): boolean {
   const rawOrigin = req.headers?.origin; if (!rawOrigin) return true;
   const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
@@ -28,6 +40,7 @@ function validLayout(value: unknown): value is Record<string, any> {
 export default async function handler(req: Request, res: Response) {
   if (req.method !== "GET" && req.method !== "POST") { res.setHeader("Allow", "GET, POST"); return reply(res, 405, { error: "Method not allowed" }); }
   if (!sameOrigin(req)) return reply(res, 403, { error: "Cross-origin request denied" });
+  if (!allowBackupRequest(req)) return reply(res, 429, { error: "Ground Truth backup rate limit exceeded" });
   if (!authorized(req)) return reply(res, process.env.SIGNALNOW_ADMIN_TOKEN ? 401 : 503, { error: "Admin authorization required" });
   if (!supabase) return reply(res, 503, { error: "Supabase storage is unavailable" });
   if (req.method === "GET") {
