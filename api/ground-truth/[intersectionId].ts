@@ -185,6 +185,7 @@ export default async function handler(req: Request, res: Response) {
 
   if (req.method === "DELETE") {
     if (!isAuthorizedAdmin(req)) return jsonResponse(res, process.env.SIGNALNOW_ADMIN_TOKEN ? 401 : 503, { error: "Ground Truth admin authorization required" });
+    if (!allowWrite(req)) return jsonResponse(res, 429, { error: "Ground Truth write rate limit exceeded" });
     if (!supabase) {
       console.error("[ground-truth] DELETE failed: Supabase environment is not configured", { intersectionId });
       return jsonResponse(res, 503, { error: "Ground Truth storage is unavailable" });
