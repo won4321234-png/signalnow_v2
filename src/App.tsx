@@ -118,6 +118,7 @@ function AppInner() {
   const handleRegionChange = useCallback((nextRegionId: TrafficRegionId) => {
     if (nextRegionId === regionId) return;
     window.localStorage.setItem("signalnow-region", nextRegionId);
+    spokenIntersectionIdsRef.current.clear();
     configureTrafficRegion(nextRegionId);
     viewportRequestRef.current += 1;
     signalRequestRef.current += 1;
@@ -484,6 +485,9 @@ function AppInner() {
     document.addEventListener("visibilitychange", onVisibilityChange); return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [voiceGuidanceEnabled]);
   useEffect(() => () => { try { window.speechSynthesis?.cancel(); } catch { /* best effort */ } }, []);
+  useEffect(() => {
+    if (page !== "map" || mapViewOpen || viewMode !== "driver") { try { window.speechSynthesis?.cancel(); } catch { /* best effort */ } }
+  }, [page, mapViewOpen, viewMode]);
 
   useEffect(() => {
     if (viewMode !== "driver" || sheetOpen) return;
