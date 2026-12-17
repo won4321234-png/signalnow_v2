@@ -81,39 +81,31 @@ function ChartContainer({
   )
 }
 
-const safeCssColor = (value: string): string | null => /^(#[\\da-f]{3,8}|(?:rgb|hsl)a?\\([\\d.%\\s,/-]+\\)|[a-z]{1,24}|var\\(--[a-z\\d-]+\\))$/i.test(value.trim()) ? value.trim() : null\n\nconst ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme ?? config.color
-  )
+const safeCssColor = (value: string): string | null => {
+  const candidate = value.trim()
+  return /^(#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([\d.%\s,/-]+\)|[a-z]{1,24}|var\(--[a-z\d-]+\))$/i.test(candidate) ? candidate : null
+}
 
-  if (!colorConfig.length) {
-    return null
-  }
-
+const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
+  const colorConfig = Object.entries(config).filter(([, itemConfig]) => itemConfig.theme ?? itemConfig.color)
+  if (!colorConfig.length) return null
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "")
   return (
     <style
       dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
-${prefix} [data-chart="${id.replace(/[^a-zA-Z0-9_-]/g, "")}"] {
-${colorConfig
-  .map(([key, itemConfig]) => {
-    const color =
-      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ??
-      itemConfig.color
-    const safeKey = /^[a-zA-Z0-9_-]{1,64}$/.test(key) ? key : null\n    const safeColor = typeof color === "string" ? safeCssColor(color) : null\n    return safeKey && safeColor ? `  --color-${safeKey}: ${safeColor};` : null
-  })
-  .join("\n")}
-}
-`
-          )
-          .join("\n"),
+        __html: Object.entries(THEMES).map(([theme, prefix]) => {
+          const declarations = colorConfig.map(([key, itemConfig]) => {
+            const color = itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ?? itemConfig.color
+            const safeKey = /^[a-zA-Z0-9_-]{1,64}$/.test(key) ? key : null
+            const safeColor = typeof color === "string" ? safeCssColor(color) : null
+            return safeKey && safeColor ? `  --color-${safeKey}: ${safeColor};` : null
+          }).filter((declaration): declaration is string => declaration !== null).join("\n")
+          return `${prefix} [data-chart="${safeId}"] {\n${declarations}\n}`
+        }).join("\n"),
       }}
     />
   )
 }
-
 const ChartTooltip = RechartsPrimitive.Tooltip
 
 function ChartTooltipContent({
