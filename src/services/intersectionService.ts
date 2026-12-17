@@ -63,6 +63,14 @@ function toNumber(value: string | number | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+// KLID uses out-of-range sentinel values (including 250/255) for unavailable
+// countdowns. Never coerce missing or malformed values to a visible zero.
+function toRemainingSeconds(value: string | number | undefined): number | undefined {
+  if (value === undefined || value === null || (typeof value === "string" && !/^\\d+(?:\\.\\d+)?$/.test(value.trim()))) return undefined;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) && Number.isInteger(parsed) && parsed >= 0 && parsed <= 180 ? parsed : undefined;
+}
+
 function normalizeState(value: unknown): SignalPhaseState {
   const text = String(value ?? "").toLowerCase();
   if (text.includes("yellow") || text.includes("clearance") || text.includes("amber") || text.includes("황색")) {
@@ -99,78 +107,78 @@ function normalizeIntersection(record: KlidIntersectionRecord): IntersectionSeed
 
 function extractDirectionalSignals(record: KlidSignalRecord): TrafficSignal[] {
   const entries: Array<
-    [ApproachDirection, Partial<Record<MovementType, { remainingSeconds: number; state: SignalPhaseState }>>]
+    [ApproachDirection, Partial<Record<MovementType, { remainingSeconds: number | undefined; state: SignalPhaseState }>>]
   > = [
     ["North", {
-      Bus: { remainingSeconds: toNumber(record.ntBssgRmndCs), state: normalizeState(record.ntBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.ntBcsgRmndCs), state: normalizeState(record.ntBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.ntLtsgRmndCs), state: normalizeState(record.ntLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.ntPdsgRmndCs), state: normalizeState(record.ntPdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.ntStsgRmndCs), state: normalizeState(record.ntStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.ntUtsgRmndCs), state: normalizeState(record.ntUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.ntBssgRmndCs), state: normalizeState(record.ntBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.ntBcsgRmndCs), state: normalizeState(record.ntBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.ntLtsgRmndCs), state: normalizeState(record.ntLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.ntPdsgRmndCs), state: normalizeState(record.ntPdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.ntStsgRmndCs), state: normalizeState(record.ntStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.ntUtsgRmndCs), state: normalizeState(record.ntUtsgSttsNm) },
     }],
     ["East", {
-      Bus: { remainingSeconds: toNumber(record.etBssgRmndCs), state: normalizeState(record.etBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.etBcsgRmndCs), state: normalizeState(record.etBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.etLtsgRmndCs), state: normalizeState(record.etLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.etPdsgRmndCs), state: normalizeState(record.etPdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.etStsgRmndCs), state: normalizeState(record.etStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.etUtsgRmndCs), state: normalizeState(record.etUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.etBssgRmndCs), state: normalizeState(record.etBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.etBcsgRmndCs), state: normalizeState(record.etBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.etLtsgRmndCs), state: normalizeState(record.etLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.etPdsgRmndCs), state: normalizeState(record.etPdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.etStsgRmndCs), state: normalizeState(record.etStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.etUtsgRmndCs), state: normalizeState(record.etUtsgSttsNm) },
     }],
     ["South", {
-      Bus: { remainingSeconds: toNumber(record.stBssgRmndCs), state: normalizeState(record.stBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.stBcsgRmndCs), state: normalizeState(record.stBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.stLtsgRmndCs), state: normalizeState(record.stLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.stPdsgRmndCs), state: normalizeState(record.stPdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.stStsgRmndCs), state: normalizeState(record.stStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.stUtsgRmndCs), state: normalizeState(record.stUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.stBssgRmndCs), state: normalizeState(record.stBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.stBcsgRmndCs), state: normalizeState(record.stBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.stLtsgRmndCs), state: normalizeState(record.stLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.stPdsgRmndCs), state: normalizeState(record.stPdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.stStsgRmndCs), state: normalizeState(record.stStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.stUtsgRmndCs), state: normalizeState(record.stUtsgSttsNm) },
     }],
     ["West", {
-      Bus: { remainingSeconds: toNumber(record.wtBssgRmndCs), state: normalizeState(record.wtBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.wtBcsgRmndCs), state: normalizeState(record.wtBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.wtLtsgRmndCs), state: normalizeState(record.wtLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.wtPdsgRmndCs), state: normalizeState(record.wtPdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.wtStsgRmndCs), state: normalizeState(record.wtStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.wtUtsgRmndCs), state: normalizeState(record.wtUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.wtBssgRmndCs), state: normalizeState(record.wtBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.wtBcsgRmndCs), state: normalizeState(record.wtBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.wtLtsgRmndCs), state: normalizeState(record.wtLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.wtPdsgRmndCs), state: normalizeState(record.wtPdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.wtStsgRmndCs), state: normalizeState(record.wtStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.wtUtsgRmndCs), state: normalizeState(record.wtUtsgSttsNm) },
     }],
     ["NorthEast", {
-      Bus: { remainingSeconds: toNumber(record.neBssgRmndCs), state: normalizeState(record.neBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.neBcsgRmndCs), state: normalizeState(record.neBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.neLtsgRmndCs), state: normalizeState(record.neLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.nePdsgRmndCs), state: normalizeState(record.nePdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.neStsgRmndCs), state: normalizeState(record.neStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.neUtsgRmndCs), state: normalizeState(record.neUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.neBssgRmndCs), state: normalizeState(record.neBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.neBcsgRmndCs), state: normalizeState(record.neBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.neLtsgRmndCs), state: normalizeState(record.neLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.nePdsgRmndCs), state: normalizeState(record.nePdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.neStsgRmndCs), state: normalizeState(record.neStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.neUtsgRmndCs), state: normalizeState(record.neUtsgSttsNm) },
     }],
     ["SouthEast", {
-      Bus: { remainingSeconds: toNumber(record.seBssgRmndCs), state: normalizeState(record.seBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.seBcsgRmndCs), state: normalizeState(record.seBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.seLtsgRmndCs), state: normalizeState(record.seLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.sePdsgRmndCs), state: normalizeState(record.sePdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.seStsgRmndCs), state: normalizeState(record.seStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.seUtsgRmndCs), state: normalizeState(record.seUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.seBssgRmndCs), state: normalizeState(record.seBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.seBcsgRmndCs), state: normalizeState(record.seBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.seLtsgRmndCs), state: normalizeState(record.seLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.sePdsgRmndCs), state: normalizeState(record.sePdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.seStsgRmndCs), state: normalizeState(record.seStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.seUtsgRmndCs), state: normalizeState(record.seUtsgSttsNm) },
     }],
     ["SouthWest", {
-      Bus: { remainingSeconds: toNumber(record.swBssgRmndCs), state: normalizeState(record.swBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.swBcsgRmndCs), state: normalizeState(record.swBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.swLtsgRmndCs), state: normalizeState(record.swLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.swPdsgRmndCs), state: normalizeState(record.swPdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.swStsgRmndCs), state: normalizeState(record.swStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.swUtsgRmndCs), state: normalizeState(record.swUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.swBssgRmndCs), state: normalizeState(record.swBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.swBcsgRmndCs), state: normalizeState(record.swBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.swLtsgRmndCs), state: normalizeState(record.swLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.swPdsgRmndCs), state: normalizeState(record.swPdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.swStsgRmndCs), state: normalizeState(record.swStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.swUtsgRmndCs), state: normalizeState(record.swUtsgSttsNm) },
     }],
     ["NorthWest", {
-      Bus: { remainingSeconds: toNumber(record.nwBssgRmndCs), state: normalizeState(record.nwBssgSttsNm) },
-      Bicycle: { remainingSeconds: toNumber(record.nwBcsgRmndCs), state: normalizeState(record.nwBcsgSttsNm) },
-      "Left Turn": { remainingSeconds: toNumber(record.nwLtsgRmndCs), state: normalizeState(record.nwLtsgSttsNm) },
-      Pedestrian: { remainingSeconds: toNumber(record.nwPdsgRmndCs), state: normalizeState(record.nwPdsgSttsNm) },
-      Straight: { remainingSeconds: toNumber(record.nwStsgRmndCs), state: normalizeState(record.nwStsgSttsNm) },
-      "U Turn": { remainingSeconds: toNumber(record.nwUtsgRmndCs), state: normalizeState(record.nwUtsgSttsNm) },
+      Bus: { remainingSeconds: toRemainingSeconds(record.nwBssgRmndCs), state: normalizeState(record.nwBssgSttsNm) },
+      Bicycle: { remainingSeconds: toRemainingSeconds(record.nwBcsgRmndCs), state: normalizeState(record.nwBcsgSttsNm) },
+      "Left Turn": { remainingSeconds: toRemainingSeconds(record.nwLtsgRmndCs), state: normalizeState(record.nwLtsgSttsNm) },
+      Pedestrian: { remainingSeconds: toRemainingSeconds(record.nwPdsgRmndCs), state: normalizeState(record.nwPdsgSttsNm) },
+      Straight: { remainingSeconds: toRemainingSeconds(record.nwStsgRmndCs), state: normalizeState(record.nwStsgSttsNm) },
+      "U Turn": { remainingSeconds: toRemainingSeconds(record.nwUtsgRmndCs), state: normalizeState(record.nwUtsgSttsNm) },
     }],
   ];
 
   const signals: TrafficSignal[] = [];
   for (const [direction, movements] of entries) {
     for (const [movement, data] of Object.entries(movements) as Array<
-      [MovementType, { remainingSeconds: number; state: SignalPhaseState } | undefined]
+      [MovementType, { remainingSeconds: number | undefined; state: SignalPhaseState } | undefined]
     >) {
       if (!data) continue;
       signals.push({
