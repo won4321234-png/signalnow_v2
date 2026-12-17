@@ -21,6 +21,7 @@ import { LoginModal } from "@/auth/components/LoginModal";
 import { MyPage } from "@/auth/pages/MyPage";
 import { ProtectedRoute } from "@/auth/components/ProtectedRoute";
 import { SettingsPage } from "@/auth/pages/SettingsPage";
+import { LegalLinks } from "@/pages/LegalPages";
 
 const MAX_RECENT = 5;
 const SIGNAL_REFRESH_BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
@@ -756,6 +757,7 @@ function AppInner() {
           </header>
           <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", simulatorEnabled ? "pb-24" : "pb-0", viewMode === "pedestrian" && "overflow-y-auto px-4 pt-4")}>
             {viewMode === "driver" ? <DriverSignalCard speedMps={activeLocation?.speedMps ?? 0} route={forwardRoute} riskArea={selectedRiskArea} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} location={activeLocation} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} locationError={locationError} locationLoading={locationLoading} onOpenMap={() => setMapViewOpen(true)} /> : <PedestrianFocusView intersections={pedestrianCandidates} riskAreas={pedestrianRiskAreas} fallbackRiskArea={selectedRiskArea} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
+            <div className="shrink-0 border-t border-border/10 bg-background/75 px-2 py-1.5 backdrop-blur"><LegalLinks /></div>
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
           <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap routeDrawingEnabled={simulatorEnabled && mapViewOpen && (routeStage==="picking_origin"||routeStage==="picking_destination")} routeDraftPoints={routeDraftPoints} routeEndpoints={routeEndpoints} onRoutePoint={handleRoutePoint} intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
