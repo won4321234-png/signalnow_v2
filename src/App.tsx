@@ -649,7 +649,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext, location, 
     const gps = location;
     const gpsHealthy = Boolean(gps && Number.isFinite(gps.accuracy) && gps.accuracy <= 150);
     const gpsLabel = gpsHealthy
-      ? `GPS 수신 양호 · ${region.name}`
+      ? `GPS 수신 양호 · ${regionName}`
       : locationError === "permission_denied"
         ? "위치 권한을 확인해주세요"
         : locationLoading
