@@ -71,7 +71,7 @@ export interface IntersectionLayoutRepository {
   remove(intersectionId: string): void;
   replaceAll(layouts: ManualIntersectionLayout[]): void;
   exportAll(): GroundTruthExport;
-  importAll(payload: unknown): { imported: number; skipped: number; errors: string[] };
+  importAll(payload: unknown, options?: { persist?: boolean }): { imported: number; skipped: number; errors: string[] };
 }
 
 function read(): ManualIntersectionLayout[] {
@@ -139,7 +139,7 @@ export const intersectionLayoutRepository: IntersectionLayoutRepository = {
     write(layouts); layouts.forEach((item) => { void persistShared(item).catch((error) => console.error("[SignalNow] shared Ground Truth save failed", { intersectionId: item.intersectionId, error })); });
   },
   exportAll: () => ({ schemaVersion: 1, generatedAt: new Date().toISOString(), exportedAt: new Date().toISOString(), source: "SignalNow Ground Truth Editor", intersections: read() }),
-  importAll: (payload) => {
+  importAll: (payload, options = {}) => {
     if (!payload || typeof payload !== "object") return { imported: 0, skipped: 0, errors: ["JSON root must be an object."] };
     const root = payload as Record<string, unknown>;
     if (root.schemaVersion !== 1) return { imported: 0, skipped: 0, errors: ["Unsupported schemaVersion. Expected 1."] };
@@ -152,7 +152,7 @@ export const intersectionLayoutRepository: IntersectionLayoutRepository = {
       if (!itemErrors.length && id) { ids.add(id); valid.push(item as ManualIntersectionLayout); } else errors.push(...itemErrors);
     });
     if (errors.length) return { imported: 0, skipped: root.intersections.length - valid.length, errors };
-    const byId = new Map(read().map((item) => [item.intersectionId, item])); valid.forEach((item) => byId.set(item.intersectionId, item)); write([...byId.values()]); valid.forEach((item) => { void persistShared(item).catch((error) => console.error("[SignalNow] shared Ground Truth save failed", { intersectionId: item.intersectionId, error })); });
+    const byId = new Map(read().map((item) => [item.intersectionId, item])); valid.forEach((item) => byId.set(item.intersectionId, item)); write([...byId.values()]); if (options.persist !== false) valid.forEach((item) => { void persistShared(item).catch((error) => console.error("[SignalNow] shared Ground Truth save failed", { intersectionId: item.intersectionId, error })); });
     return { imported: valid.length, skipped: 0, errors: [] };
   },
 };
