@@ -1,6 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
 import { supabase } from "../_lib/supabase.js";
 
-type Request = { method?: string; query: Record<string, unknown>; body?: unknown };
+type Request = { method?: string; query: Record<string, unknown>; body?: unknown; headers?: Record<string, string | string[] | undefined> };
 type Response = { status: (code: number) => Response; setHeader: (name: string, value: string) => Response; json: (body: unknown) => void };
 
 type Layout = {
@@ -58,6 +59,29 @@ function normalizeIntersectionId(value: string): string {
   return value.trim();
 }
 
+function isAuthorizedAdmin(req: Request): boolean {
+  const expected = process.env.SIGNALNOW_ADMIN_TOKEN?.trim() ?? "";
+  if (!expected) return false;
+  const header = req.headers?.["x-admin-token"];
+  const authorization = req.headers?.authorization;
+  const supplied = (Array.isArray(header) ? header[0] : header) ??
+    (typeof authorization === "string" && authorization.startsWith("Bearer ") ? authorization.slice(7) : "");
+  if (typeof supplied !== "string" || !supplied) return false;
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  return expectedBytes.length === suppliedBytes.length && timingSafeEqual(expectedBytes, suppliedBytes);
+}
+
+function isSameOrigin(req: Request): boolean {
+  const originHeader = req.headers?.origin;
+  const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+  if (!origin) return true;
+  const hostHeader = req.headers?.["x-forwarded-host"] ?? req.headers?.host;
+  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+  if (!host) return false;
+  try { return new URL(origin).host.toLowerCase() === host.toLowerCase(); } catch { return false; }
+}
+
 function logSupabaseError(operation: string, intersectionId: string, error: unknown): void {
   const detail = error && typeof error === "object" ? error as Record<string, unknown> : null;
   console.error(`[ground-truth] ${operation} failed`, {
@@ -72,7 +96,8 @@ function logSupabaseError(operation: string, intersectionId: string, error: unkn
 export default async function handler(req: Request, res: Response) {
   const rawIntersectionId = typeof req.query.intersectionId === "string" ? req.query.intersectionId : "";
   const intersectionId = normalizeIntersectionId(rawIntersectionId);
-  if (!intersectionId) return jsonResponse(res, 400, { error: "intersectionId is required" });
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(intersectionId)) return jsonResponse(res, 400, { error: "Invalid intersectionId" });
+  if (!isSameOrigin(req)) return jsonResponse(res, 403, { error: "Cross-origin request denied" });
 
   if (req.method === "GET") {
     // Ground Truth is optional calibration metadata. Missing configuration,
@@ -101,6 +126,7 @@ export default async function handler(req: Request, res: Response) {
   }
 
   if (req.method === "PUT") {
+    if (!isAuthorizedAdmin(req)) return jsonResponse(res, process.env.SIGNALNOW_ADMIN_TOKEN ? 401 : 503, { error: "Ground Truth admin authorization required" });
     if (!supabase) {
       console.error("[ground-truth] PUT failed: Supabase environment is not configured", { intersectionId });
       return jsonResponse(res, 503, { error: "Ground Truth storage is unavailable" });
@@ -145,6 +171,7 @@ export default async function handler(req: Request, res: Response) {
   }
 
   if (req.method === "DELETE") {
+    if (!isAuthorizedAdmin(req)) return jsonResponse(res, process.env.SIGNALNOW_ADMIN_TOKEN ? 401 : 503, { error: "Ground Truth admin authorization required" });
     if (!supabase) {
       console.error("[ground-truth] DELETE failed: Supabase environment is not configured", { intersectionId });
       return jsonResponse(res, 503, { error: "Ground Truth storage is unavailable" });
