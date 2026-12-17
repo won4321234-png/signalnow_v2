@@ -19,7 +19,7 @@ export interface TrafficRegion {
 
 const queryable = (id: TrafficRegionId, name: string, siDo: string, lat: number, lng: number): TrafficRegion => ({
   id, name, stdgCd: `${siDo}00000000`, center: { lat, lng }, level: 9,
-  availability: "active", statusLabel: "조회 가능 · 데이터 연동 확인 중",
+  availability: "active", statusLabel: id === "ulsan" ? "실시간 신호" : "",
 });
 
 export const TRAFFIC_REGIONS: Record<TrafficRegionId, TrafficRegion> = {
