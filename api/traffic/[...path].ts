@@ -2,6 +2,7 @@ type Request = {
   method?: string;
   query: Record<string, unknown>;
   headers?: Record<string, string | string[] | undefined>;
+  url?: string;
 };
 
 type Response = {
@@ -86,7 +87,8 @@ export default async function handler(req: Request, res: Response) {
     return jsonResponse(res, 429, { error: "Traffic API rate limit exceeded" });
   }
 
-  const rawPath = stringParam(req.query.path).replace(/^\/+|\/+$/g, "");
+  const routePath = String(req.url ?? "").split("?")[0].match(/\/api\/traffic\/(.+)$/)?.[1] ?? "";
+  const rawPath = (stringParam(req.query.path) || routePath).replace(/^\/+|\/+$/g, "");
   if (!ALLOWED_PATHS.has(rawPath)) {
     return jsonResponse(res, 404, { error: "Unsupported traffic API endpoint" });
   }
