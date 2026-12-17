@@ -544,6 +544,20 @@ function AppInner() {
     } catch { /* Best-effort TTS. */ }
   }, [voiceGuidanceEnabled, viewMode, mapViewOpen, page, selectedForwardCandidate, accidentRiskAreas]);
   useEffect(() => {
+    if (!voiceGuidanceEnabled || page !== "map" || mapViewOpen || document.visibilityState !== "visible" || !detectedRegion || status !== "success" || intersections.length !== 0 || getTrafficRegionIntersectionCount() !== 0) return;
+    const id = detectedRegion.districtCode;
+    if (spokenIntersectionIdsRef.current.has("unlinked:"+id)) return;
+    const synthesis = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+    if (!synthesis || typeof SpeechSynthesisUtterance === "undefined") return;
+    try {
+      const nearbyRisk = activeLocation && accidentRiskAreas.some(area => distanceBetweenMeters(activeLocation,{lat:area.lat,lng:area.lng}) <= 120);
+      const utterance = new SpeechSynthesisUtterance(nearbyRisk ? "현재 위치는 신호 데이터 미연동 지역입니다. 주변 사고다발구역이 있으니 감속하고 전방을 주의하세요." : "현재 위치는 신호 데이터 미연동 지역입니다. 실시간 속도와 지도 안내를 이용할 수 있습니다.");
+      utterance.lang = "ko-KR"; utterance.rate = 1; synthesis.cancel(); synthesis.speak(utterance);
+      spokenIntersectionIdsRef.current.add("unlinked:"+id);
+    } catch { /* Best-effort fallback announcement. */ }
+  }, [voiceGuidanceEnabled,page,mapViewOpen,detectedRegion?.districtCode,status,intersections.length,accidentRiskAreas,activeLocation]);
+
+  useEffect(() => {
     if (!voiceGuidanceEnabled) return;
     const onVisibilityChange = () => { if (document.visibilityState !== "visible") { try { window.speechSynthesis?.cancel(); } catch { /* unsupported */ } } };
     document.addEventListener("visibilitychange", onVisibilityChange); return () => document.removeEventListener("visibilitychange", onVisibilityChange);
