@@ -84,10 +84,20 @@ function read(): ManualIntersectionLayout[] {
   } catch { return []; }
 }
 function write(layouts: ManualIntersectionLayout[]): void { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layouts)); }
+function getAdminToken(): string {
+  let token = window.sessionStorage.getItem("signalnow-admin-token") ?? "";
+  if (!token) {
+    token = window.prompt("Ground Truth 관리자 토큰을 입력하세요.")?.trim() ?? "";
+    if (token) window.sessionStorage.setItem("signalnow-admin-token", token);
+  }
+  return token;
+}
 async function persistShared(layout: ManualIntersectionLayout): Promise<void> {
+  const token = getAdminToken();
+  if (!token) throw new Error("Ground Truth 저장에는 관리자 토큰이 필요합니다.");
   const response = await fetch(`/api/ground-truth/${encodeURIComponent(layout.intersectionId)}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Admin-Token": token },
     body: JSON.stringify(layout),
     cache: "no-store",
   });
@@ -100,7 +110,9 @@ async function persistShared(layout: ManualIntersectionLayout): Promise<void> {
   }
 }
 function removeShared(intersectionId: string): void {
-  void fetch(`/api/ground-truth/${encodeURIComponent(intersectionId)}`, { method: "DELETE", cache: "no-store" }).then(async (response) => {
+  const token = getAdminToken();
+  if (!token) return;
+  void fetch(`/api/ground-truth/${encodeURIComponent(intersectionId)}`, { method: "DELETE", headers: { "X-Admin-Token": token }, cache: "no-store" }).then(async (response) => {
     if (!response.ok) {
       const text = (await response.text()).slice(0, 500);
       console.error("[SignalNow] shared Ground Truth delete failed", { intersectionId, status: response.status, response: text });
