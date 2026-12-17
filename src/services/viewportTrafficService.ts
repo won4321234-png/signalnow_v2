@@ -219,7 +219,7 @@ export async function loadIntersectionsForViewport(viewport: Viewport, options: 
         const visibleCount = [...intersectionCache.values()].filter((item) => contains(item, paddedViewport)).length;
         debugLog("viewport intersection loading", {
           region: activeRegionId,
-          stdgCd: getActiveRegion().stdgCd,
+          stdgCd: activeQueryStdgCd,
           pageNo: nextPage - 1,
           loadedPages,
           totalPages,
