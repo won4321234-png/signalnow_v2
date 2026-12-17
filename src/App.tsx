@@ -701,16 +701,16 @@ function PedestrianFocusView({ intersections, now, receivedAtFor }: { intersecti
       const receivedAt = receivedAtFor(intersection.crsrdId);
       const sourceSignals = receivedAt === null ? intersection.signals : getCountdownSignals(intersection.signals, receivedAt, now);
       const signal = sourceSignals.find((entry) => entry.movement === "Pedestrian");
-      const waiting = !signal || signal.remainingSeconds === undefined;
+      const waiting = !signal;
       const allowed = signal?.state === "protected-Movement-Allowed";
       const clearance = signal?.state === "protected-clearance";
-      const seconds = waiting ? undefined : signal?.remainingSeconds;
+      const seconds = signal?.remainingSeconds;
       const action = waiting ? "보행 신호 확인 중" : allowed ? "지금 건널 수 있어요" : clearance ? "보행 종료 · 대기" : "정지 · 기다리세요";
       const extended = signal as (typeof signal & { estimated?: boolean; isEstimated?: boolean }) | undefined;
       const estimated = Boolean(extended?.estimated || extended?.isEstimated);
-      const canCross = Boolean(!waiting && allowed);
-      const cardTone = canCross ? "border-emerald-400 bg-emerald-50/90 dark:border-emerald-700 dark:bg-emerald-950/35" : "border-rose-300 bg-rose-50/90 dark:border-rose-800 dark:bg-rose-950/30";
-      const actionTone = canCross ? "text-emerald-800 dark:text-emerald-200" : "text-rose-800 dark:text-rose-200";
+      const canCross = Boolean(receivedAt !== null && !estimated && !waiting && allowed);
+      const cardTone = estimated ? "border-amber-400 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/30" : canCross ? "border-emerald-400 bg-emerald-50/90 dark:border-emerald-700 dark:bg-emerald-950/35" : "border-rose-300 bg-rose-50/90 dark:border-rose-800 dark:bg-rose-950/30";
+      const actionTone = estimated ? "text-amber-800 dark:text-amber-200" : canCross ? "text-emerald-800 dark:text-emerald-200" : "text-rose-800 dark:text-rose-200";
       return <article key={intersection.crsrdId} className={cn("rounded-3xl border-2 p-4 shadow-sm sm:p-5", cardTone)}>
         <div className="flex min-w-0 items-center gap-2"><h2 className="min-w-0 flex-1 truncate text-lg font-black">{intersection.crsrdNm}</h2><span className="shrink-0 rounded-lg bg-background/70 px-3 py-1.5 text-sm font-black tabular-nums">{formatRouteDistance(distanceMeters)} 앞</span></div>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2"><span className={cn("text-center text-xl font-black tracking-tight", actionTone)}>{action}</span>{estimated && <span className="rounded-full border border-amber-400 bg-amber-50 px-2.5 py-1 text-[10px] font-black text-amber-800">추정</span>}</div>
