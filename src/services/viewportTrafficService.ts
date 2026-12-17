@@ -246,6 +246,34 @@ function normalizeState(value: unknown): SignalPhaseState | undefined { if (valu
 const directions: Array<[ApproachDirection, string]> = [["North","nt"],["East","et"],["South","st"],["West","wt"],["NorthEast","ne"],["SouthEast","se"],["SouthWest","sw"],["NorthWest","nw"]];
 const movements: Array<[MovementType, string]> = [["Bus","Bssg"],["Bicycle","Bcsg"],["Left Turn","Ltsg"],["Right Turn","Rtsg"],["Pedestrian","Pdsg"],["Straight","Stsg"],["U Turn","Utsg"]];
 function extractSignals(record: KlidSignalRecord, apiPageNo: number, apiItemIndex: number): { signals: TrafficSignal[]; diagnostics: SignalDiagnostic[] } { const signals: TrafficSignal[] = []; const diagnostics: SignalDiagnostic[] = []; const crsrdId = normalizeId(record.crsrdId); const crsrdNm = String(record.crsrdNm ?? ""); for (const [direction,prefix] of directions) for (const [movement,suffix] of movements) { const remainingKey = `${prefix}${suffix}RmndCs` as keyof KlidSignalRecord; const stateKey = `${prefix}${suffix}SttsNm` as keyof KlidSignalRecord; const remaining = record[remainingKey]; const rawState = record[stateKey]; const state = normalizeState(rawState); const parsedRemaining = toOptionalNumber(remaining); if (remaining === undefined && state === undefined) continue; diagnostics.push({ direction, movement, field: String(remainingKey), rawRemaining: remaining, parsedRemaining, rawState, apiPageNo, apiItemIndex, crsrdId, crsrdNm }); if (state === undefined) continue; signals.push({ direction, movement, state, remainingSeconds: parsedRemaining }); } return { signals, diagnostics }; }
+export async function loadLiveSignalHealthForIntersections(intersectionIds: string[]): Promise<Record<string, boolean>> {
+  const wanted = new Set(intersectionIds.map(normalizeId).filter(Boolean));
+  if (!wanted.size) return {};
+  const firstPage = await fetchSignalPage(1);
+  const totalPagesForSearch = Math.max(signalTotalPages, firstPage.totalCount > 0 ? Math.ceil(firstPage.totalCount / SIGNAL_PAGE_ROWS) : 1);
+  const pageNumbers = Array.from({ length: Math.max(0, Math.min(totalPagesForSearch, 100) - 1) }, (_, index) => index + 2);
+  const pages: Array<{ pageNo: number; items: KlidSignalRecord[] }> = [{ pageNo: 1, items: firstPage.items }];
+  const concurrency = 6;
+  for (let offset = 0; offset < pageNumbers.length; offset += concurrency) {
+    const batch = pageNumbers.slice(offset, offset + concurrency);
+    const results = await Promise.all(batch.map(async (pageNo) => ({ pageNo, page: await fetchSignalPage(pageNo) })));
+    pages.push(...results.map(({ pageNo, page }) => ({ pageNo, items: page.items })));
+  }
+  const health: Record<string, boolean> = {};
+  for (const id of wanted) health[id] = false;
+  for (const { pageNo, items } of pages) {
+    items.forEach((record, index) => {
+      const id = normalizeId(record.crsrdId);
+      if (!wanted.has(id)) return;
+      const { signals } = extractSignals(record, pageNo, index);
+      health[id] = signals.some((signal) => Number.isInteger(signal.remainingSeconds) && (signal.remainingSeconds ?? 0) >= 1 && (signal.remainingSeconds ?? 0) <= 249);
+      signalMatchPageCache.set(id, pageNo);
+      if (health[id]) signalCache.set(id, signals);
+    });
+  }
+  return health;
+}
+
 function diagnosticReason(base: string, sampleIds: string[], matchedKeys: string[]): string { const samples = sampleIds.length > 0 ? ` samples=${sampleIds.slice(0, 5).join(",")}` : " samples=-"; const keys = matchedKeys.length > 0 ? ` keys=${matchedKeys.slice(0, 40).join(",")}` : ""; return `${base}${samples}${keys}`; }
 async function fetchSignalPage(pageNo: number, forceRefresh = false): Promise<TrafficApiPageResult<KlidSignalRecord>> {
   if (!forceRefresh) {
