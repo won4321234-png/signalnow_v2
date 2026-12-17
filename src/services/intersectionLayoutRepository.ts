@@ -126,8 +126,10 @@ export const intersectionLayoutRepository: IntersectionLayoutRepository = {
   save: async (layout) => {
     const errors = validateLayout(layout, layout.intersectionId);
     if (errors.length) throw new Error(errors[0]);
-    write([...read().filter((item) => item.intersectionId !== layout.intersectionId), layout]);
+    // Persist to Supabase first; only update the local cache after the server confirms.
+    // This prevents a failed 503 write from looking saved or silently replacing a local backup.
     await persistShared(layout);
+    write([...read().filter((item) => item.intersectionId !== layout.intersectionId), layout]);
   },
   remove: (intersectionId) => { write(read().filter((item) => item.intersectionId !== intersectionId)); removeShared(intersectionId); },
   replaceAll: (layouts) => {
