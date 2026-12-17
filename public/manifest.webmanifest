@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "SignalNow - 실시간 교통 신호",
+  "name": "SignalNow - 실시간 교통신호",
   "short_name": "SignalNow",
-  "description": "대한민국 교차로 실시간 교통 신호 정보 서비스",
+  "description": "운전·보행 중 전방 교차로 신호 잔여시간과 사고다발구역을 한눈에 확인하는 스마트 교통 안전 비서",
   "lang": "ko-KR",
   "start_url": "/",
   "scope": "/",
@@ -12,10 +12,10 @@
   "theme_color": "#0B0F19",
   "icons": [
     {
-      "src": "/vite.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }
