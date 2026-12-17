@@ -5,10 +5,7 @@ const API_URL = "https://apis.data.go.kr/B552061/accidentRiskArea/getRestAcciden
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000, REQUEST_TIMEOUT_MS = 9_000, RATE_WINDOW_MS = 60_000, RATE_MAX = 12;
 const cache = new Map<string, { expiresAt: number; areas: RiskArea[]; year: string }>();
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
-const DISTRICTS: Record<string, string[]> = {
-  "31": ["140", "110", "170", "200", "710"],
-  "11": ["110", "140", "170", "200", "215", "230", "260", "290", "305", "320", "350", "380", "410", "440", "470", "500", "530", "545", "560", "590", "620", "650", "680", "710", "740"],
-};
+const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","42","43","44","45","46","47","48","50","51","52","12"]);
 function json(res: Response, status: number, body: unknown) { res.status(status).setHeader("Cache-Control", "no-store, max-age=0").json(body); }
 function clientIp(req: Request): string {
   const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"], value = Array.isArray(raw) ? raw[0] : raw;
@@ -70,21 +67,17 @@ export default async function handler(req: Request,res: Response) {
   if(requestOrigin&&(!requestHost||(()=>{try{return new URL(requestOrigin).host.toLowerCase()!==requestHost.toLowerCase();}catch{return true;}})())) return json(res,403,{error:"Cross-origin request denied"});
   if(req.method&&req.method!=="GET"){res.setHeader("Allow","GET");return json(res,405,{error:"Method not allowed"});}
   if(!allow(req)) return json(res,429,{error:"Accident risk rate limit exceeded"});
-  const siDo=String(req.query.siDo??"").trim();
-  if(!Object.prototype.hasOwnProperty.call(DISTRICTS,siDo)) return json(res,400,{error:"Unsupported siDo"});
+  const siDo=String(req.query.siDo??"").trim(), guGun=String(req.query.guGun??"").trim();
+  if(!VALID_SIDO.has(siDo)||!/^\\d{3}$/.test(guGun)) return json(res,400,{error:"Valid siDo and guGun are required"});
   const serviceKey=process.env.TRAFFIC_API_SERVICE_KEY?.trim();
   if(!serviceKey) return json(res,503,{error:"Accident risk service key is not configured"});
-  const now=Date.now(), cached=cache.get(siDo);
+  const cacheKey=siDo+":"+guGun, now=Date.now(), cached=cache.get(cacheKey);
   if(cached&&cached.expiresAt>now) return res.status(200).setHeader("Cache-Control","public, max-age=3600").json({areas:cached.areas,year:cached.year,cached:true});
   try {
-    const results=await Promise.all(DISTRICTS[siDo].map(async (district) => {
-      try { const current=await fetchDistrict(serviceKey,2024,siDo,district); if(current.length) return {areas:current,year:"2024"}; const previous=await fetchDistrict(serviceKey,2023,siDo,district); return {areas:previous,year:"2023"}; }
-      catch { return {areas:[] as RiskArea[],year:"unavailable"}; }
-    }));
-    if (results.every((result) => result.year === "unavailable")) return json(res,502,{error:"Accident risk provider unavailable"});
-    const areas=[...new Map(results.flatMap((result)=>result.areas).map((area)=>[area.lat.toFixed(6)+":"+area.lng.toFixed(6)+":"+area.name,area])).values()];
-    const year=results.some((result)=>result.year==="2024")?"2024":results.some((result)=>result.year==="2023")?"2023":"unavailable";
-    cache.set(siDo,{expiresAt:now+CACHE_TTL_MS,areas,year});
+    let areas:RiskArea[]=[], year="2024";
+    try { areas=await fetchDistrict(serviceKey,2024,siDo,guGun); if(!areas.length){areas=await fetchDistrict(serviceKey,2023,siDo,guGun);year="2023";} }
+    catch { return json(res,502,{error:"Accident risk provider unavailable"}); }
+    cache.set(cacheKey,{expiresAt:now+CACHE_TTL_MS,areas,year});
     return res.status(200).setHeader("Cache-Control","public, max-age=3600").json({areas,year,cached:false});
   } catch { return json(res,502,{error:"Accident risk provider unavailable"}); }
 }
