@@ -71,6 +71,7 @@ function AppInner() {
   const regionLookupPositionRef = useRef<{lat:number;lng:number;at:number}|null>(null);
   const regionLookupControllerRef = useRef<AbortController | null>(null);
   const locationViewportRef = useRef<{lat:number;lng:number;districtCode:string}|null>(null);
+  const mapRegionLookupPositionRef = useRef<{lat:number;lng:number;at:number}|null>(null);
   const activeDistrictCodeRef = useRef("");
   const regionLookupSequenceRef = useRef(0);
   const [mapViewOpen, setMapViewOpen] = useState(false);
@@ -185,6 +186,22 @@ function AppInner() {
   }, [regionId, searchLoading, searchReady]);
 
   const handleViewportChange = useCallback(async (viewport: Viewport) => {
+    // A map pan/zoom is also a region-navigation action: resolve its center so
+    // crossing a province boundary switches the provider query, even without GPS.
+    const mapCenter = { lat: (viewport.south + viewport.north) / 2, lng: (viewport.west + viewport.east) / 2 };
+    const previousMapLookup = mapRegionLookupPositionRef.current;
+    if (!previousMapLookup || Date.now() - previousMapLookup.at >= 30_000 || distanceBetweenMeters(previousMapLookup, mapCenter) >= 800) {
+      mapRegionLookupPositionRef.current = { ...mapCenter, at: Date.now() };
+      void fetch(`/api/region?${new URLSearchParams({ lat: String(mapCenter.lat), lng: String(mapCenter.lng) })}`, { cache: "no-store" })
+        .then(async (response) => { if (!response.ok) throw new Error("map region lookup failed"); return await response.json() as DetectedRegion; })
+        .then((result) => {
+          const nextId = REGION_ID_BY_SIDO[result.siDo];
+          if (!nextId || !result.legalCode) return;
+          setDetectedRegion(result);
+          if (nextId !== currentRegionIdRef.current) handleRegionChange(nextId);
+        })
+        .catch(() => { mapRegionLookupPositionRef.current = null; });
+    }
     const requestId = ++viewportRequestRef.current;
     setStatus("loading");
     try {
@@ -201,7 +218,7 @@ function AppInner() {
       console.error("[SignalNow] viewport 교차로 로딩 실패", error);
       setStatus("error");
     }
-  }, []);
+  }, [handleRegionChange]);
 
   useEffect(() => { configureTrafficRegion(regionId); }, [regionId, detectedRegion?.districtCode]);
   useEffect(() => {
