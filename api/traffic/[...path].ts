@@ -16,7 +16,7 @@ const ALLOWED_PATHS = new Set(["crsrd_map_info", "tl_drct_info"]);
 // an allowed code does not imply that the provider has data for every area.
 const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","42","43","44","45","46","47","48","50","51","52","12"]);
 function isValidRegionCode(code: string): boolean {
-  return code === "ALL" || /^\\d{10}$/.test(code) && VALID_SIDO.has(code.slice(0, 2));
+  return code === "ALL" || /^\d{10}$/.test(code) && VALID_SIDO.has(code.slice(0, 2));
 }
 const MAX_PAGE = 1000;
 const MAX_ROWS = 100;
