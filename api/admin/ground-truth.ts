@@ -33,9 +33,30 @@ function sameOrigin(req: Request): boolean {
 }
 function validLayout(value: unknown): value is Record<string, any> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const x = value as Record<string, any>, c = x.coordinate;
-  if (x.schemaVersion !== 1 || typeof x.intersectionId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(x.intersectionId) || typeof x.intersectionName !== "string" || !c || typeof c !== "object" || !Number.isFinite(c.lat) || c.lat < -90 || c.lat > 90 || !Number.isFinite(c.lng) || c.lng < -180 || c.lng > 180 || !Array.isArray(x.approaches) || x.approaches.length > 8 || typeof x.status !== "string") return false;
-  return x.approaches.every((a: any) => a && typeof a === "object" && ["North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest"].includes(a.direction));
+  const x = value as Record<string, any>, c = x.coordinate, meta = x.metadata;
+  const directions = new Set(["North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest"]);
+  const states = new Set(["AUTO","MANUAL","FINAL"]), sources = new Set(["auto","manual","hybrid"]);
+  const statuses = new Set(["UNREVIEWED","AUTO_READY","REVIEW_REQUIRED","MANUAL_ONLY","VERIFIED"]);
+  const movements = new Set(["Straight","Left Turn","Right Turn","U Turn","Pedestrian","Bus","Bicycle"]);
+  if (x.schemaVersion !== 1 || typeof x.intersectionId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(x.intersectionId) || typeof x.intersectionName !== "string" || !c || typeof c !== "object" || !Number.isFinite(c.lat) || c.lat < -90 || c.lat > 90 || !Number.isFinite(c.lng) || c.lng < -180 || c.lng > 180 || !Array.isArray(x.approaches) || x.approaches.length > 8 || !statuses.has(x.status) || (x.routeExcluded !== undefined && typeof x.routeExcluded !== "boolean") || !meta || typeof meta !== "object") return false;
+  const seen = new Set<string>();
+  const validRotation = (rotation: unknown): boolean => {
+    if (rotation === undefined) return true;
+    if (typeof rotation === "number") return Number.isFinite(rotation) && rotation >= -180 && rotation <= 180;
+    if (!rotation || typeof rotation !== "object" || Array.isArray(rotation)) return false;
+    return Object.entries(rotation as Record<string, unknown>).every(([movement, angle]) => movements.has(movement) && typeof angle === "number" && Number.isFinite(angle) && angle >= -180 && angle <= 180);
+  };
+  return x.approaches.every((a: any) => {
+    if (!a || typeof a !== "object" || !directions.has(a.direction) || seen.has(a.direction) || !sources.has(a.source) || (a.state !== undefined && !states.has(a.state)) || typeof a.confidence !== "number" || !Number.isFinite(a.confidence) || a.confidence < 0 || a.confidence > 1) return false;
+    seen.add(a.direction);
+    for (const layer of [a.auto, a.manual, a.final]) {
+      if (!layer) continue;
+      if (layer.signalPosition && (!Number.isFinite(layer.signalPosition.lat) || layer.signalPosition.lat < -90 || layer.signalPosition.lat > 90 || !Number.isFinite(layer.signalPosition.lng) || layer.signalPosition.lng < -180 || layer.signalPosition.lng > 180)) return false;
+      for (const bearing of [layer.roadBearing, layer.axisBearing]) if (bearing !== undefined && (typeof bearing !== "number" || !Number.isFinite(bearing) || bearing < 0 || bearing >= 360)) return false;
+      if (layer.distanceMeters !== undefined && (typeof layer.distanceMeters !== "number" || !Number.isFinite(layer.distanceMeters) || layer.distanceMeters < 0)) return false;
+    }
+    return validRotation(a.manual?.signalRotation) && validRotation(a.final?.signalRotation);
+  });
 }
 export default async function handler(req: Request, res: Response) {
   if (req.method !== "GET" && req.method !== "POST") { res.setHeader("Allow", "GET, POST"); return reply(res, 405, { error: "Method not allowed" }); }
