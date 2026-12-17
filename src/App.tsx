@@ -195,13 +195,16 @@ function AppInner() {
   useEffect(() => { configureTrafficRegion(regionId); }, [regionId]);
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 13_000);
     setAccidentRiskAreas([]);
     const siDo = regionId === "seoul" ? "11" : regionId === "ulsan" ? "31" : null;
-    if (!siDo) return () => { cancelled = true; };
-    void fetch(`/api/accident-risk?siDo=${siDo}`, { cache: "no-store", signal: AbortSignal.timeout(12_000) })
+    if (!siDo) { window.clearTimeout(timeout); return () => { cancelled = true; controller.abort(); }; }
+    void fetch(`/api/accident-risk?siDo=${siDo}`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => { if (!response.ok) throw new Error("accident risk unavailable"); const payload = await response.json() as { areas?: AccidentRiskArea[] }; if (!cancelled && Array.isArray(payload.areas)) setAccidentRiskAreas(payload.areas.filter((area) => Number.isFinite(area.lat) && Number.isFinite(area.lng))); })
-      .catch(() => { /* Optional layer: silent fallback. */ });
-    return () => { cancelled = true; };
+      .catch(() => { /* Optional layer: silent fallback. */ })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { cancelled = true; controller.abort(); window.clearTimeout(timeout); };
   }, [regionId]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||simDatasetLoadedRef.current)return;let cancelled=false;const pad=.095;void loadIntersectionsForViewport({south:region.center.lat-pad,west:region.center.lng-pad,north:region.center.lat+pad,east:region.center.lng+pad}).then(loaded=>{if(cancelled)return;setIntersections(current=>{const merged=new Map(current.map(item=>[item.crsrdId,item]));for(const item of loaded)merged.set(item.crsrdId,{...item,signals:merged.get(item.crsrdId)?.signals??item.signals});return[...merged.values()];});simDatasetLoadedRef.current=true;}).catch(error=>{if(!cancelled)setSimError(error instanceof Error?error.message:String(error));});return()=>{cancelled=true;};},[simulatorEnabled,simModule,region.center.lat,region.center.lng]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||intersections.length<3||routeStage==="ready"||routeStage==="picking_origin"||routeStage==="picking_destination")return;const key=simScenario+":"+intersections.map(item=>item.crsrdId+"@"+item.mapCtptIntLat+","+item.mapCtptIntLot).join("|");if(simRouteKeyRef.current===key)return;simRouteKeyRef.current=key;const route=simModule.buildDriveRoute(intersections,region.center,simScenario);if(!route){setSimError("실제 교차로 데이터가 부족해 경로를 생성하지 못했습니다. 울산 지도 중심 주변 교차로 로딩을 확인하세요.");setSimRoute(null);simStateRef.current=null;setSimSample(null);return;}const state=simModule.createDriveSimulation(route);simStateRef.current=state;selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,state,simNoiseEnabled));setSimError(null);setSimPlaying(false);},[simulatorEnabled,simModule,intersections,region.center.lat,region.center.lng,simScenario,routeStage]);
