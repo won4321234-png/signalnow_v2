@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "SignalNow - 실시간 교통 신호",
+  "short_name": "SignalNow",
+  "description": "대한민국 교차로 실시간 교통 신호 정보 서비스",
+  "lang": "ko-KR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0B0F19",
+  "theme_color": "#0B0F19",
+  "icons": [
+    {
+      "src": "/vite.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
