@@ -48,7 +48,7 @@ function RegionSelect({ region, regions, onRegionChange }: { region: TrafficRegi
         const nextRegion = regions.find((item) => item.id === nextId);
         if (nextRegion) onRegionChange(nextId);
       }} className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-foreground outline-none">
-        {regions.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.statusLabel}</option>)}
+        {regions.map((item) => <option key={item.id} value={item.id}>{item.id === "ulsan" ? `● ${item.name} · 실시간 신호` : item.name}</option>)}
       </select>
     </label>
   );
