@@ -69,6 +69,7 @@ function AppInner() {
   const [regionId, setRegionId] = useState<TrafficRegionId>(() => getStoredRegion());
   const [detectedRegion, setDetectedRegion] = useState<DetectedRegion | null>(null);
   const regionLookupPositionRef = useRef<{lat:number;lng:number;at:number}|null>(null);
+  const regionLookupControllerRef = useRef<AbortController | null>(null);
   const regionLookupSequenceRef = useRef(0);
   const [mapViewOpen, setMapViewOpen] = useState(false);
   const currentRegionIdRef = useRef(regionId);
@@ -205,27 +206,28 @@ function AppInner() {
     const previous = regionLookupPositionRef.current;
     if (previous && Date.now() - previous.at < 60_000 && distanceBetweenMeters({lat:previous.lat,lng:previous.lng}, {lat:activeLocation.lat,lng:activeLocation.lng}) < 400) return;
     const sequence = ++regionLookupSequenceRef.current;
+    regionLookupControllerRef.current?.abort();
     const controller = new AbortController();
+    regionLookupControllerRef.current = controller;
+    regionLookupPositionRef.current = {lat:activeLocation.lat,lng:activeLocation.lng,at:Date.now()};
     const timer = window.setTimeout(() => controller.abort(), 8_000);
     const query = new URLSearchParams({lat:String(activeLocation.lat),lng:String(activeLocation.lng)});
     void fetch(`/api/region?${query}`, {cache:"no-store",signal:controller.signal})
       .then(async response => { if(!response.ok) throw new Error("region lookup failed"); return await response.json() as DetectedRegion; })
       .then(result => {
         if(sequence!==regionLookupSequenceRef.current || !result.legalCode || !REGION_ID_BY_SIDO[result.siDo]) return;
-        regionLookupPositionRef.current={lat:activeLocation.lat,lng:activeLocation.lng,at:Date.now()};
         setDetectedRegion(result);
         const nextId=REGION_ID_BY_SIDO[result.siDo];
         if(nextId!==currentRegionIdRef.current){
           currentRegionIdRef.current=nextId; setRegionId(nextId); window.localStorage.setItem("signalnow-region",nextId);
-          configureTrafficRegion(nextId,result.legalCode); viewportRequestRef.current++; signalRequestRef.current++;
+          configureTrafficRegion(nextId,result.legalCode); spokenIntersectionIdsRef.current.clear(); viewportRequestRef.current++; signalRequestRef.current++;
           signalDataRef.current.clear(); signalReceivedAtRef.current.clear(); signalRefreshRetryRef.current.clear(); signalRouteRequestRef.current.clear();
           groundTruthRequestRef.current.clear(); groundTruthResolvedRef.current.clear(); selectionMemoryRef.current={lockedIntersectionId:null};
           setIntersections([]); setGroundTruthLayouts({}); setSearchIntersections([]); setSearchReady(false); setSelectedId(null); setSignalStatus({}); setStatus("idle");
         } else configureTrafficRegion(nextId,result.legalCode);
       })
-      .catch(()=>{ /* Location enrichment is optional; retain the last working region. */ })
-      .finally(()=>window.clearTimeout(timer));
-    return ()=>{controller.abort();window.clearTimeout(timer);};
+      .catch(()=>{ if(sequence===regionLookupSequenceRef.current) regionLookupPositionRef.current=null; /* Location enrichment is optional; retain the last working region. */ })
+      .finally(()=>{window.clearTimeout(timer);if(regionLookupControllerRef.current===controller)regionLookupControllerRef.current=null;});
   }, [activeLocation?.lat, activeLocation?.lng, activeLocation?.accuracy]);
   useEffect(() => {
     let cancelled = false;
