@@ -77,6 +77,7 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
       let queryStdgCd = activeQueryStdgCd;
       let page = await fetchTrafficMapInfo({ serviceKey: getServiceKey(), stdgCd: queryStdgCd, pageNo, numOfRows: INTERSECTION_PAGE_ROWS });
       if (generation !== regionGeneration || regionId !== activeRegionId) return [];
+      const regionalTotalCount = toNumber(page.totalCount);
       // Some provider datasets return an empty city-level query even though intersection
       // records exist. Retry the first page without the regional filter before declaring
       // the viewport empty; the viewport bounds still restrict which records are rendered.
@@ -96,7 +97,7 @@ async function loadNextIntersectionPage(allowBeyondKnownTotal = false): Promise<
         }
       }
       const reportedTotalCount = toNumber(page.totalCount);
-      regionIntersectionTotalCount = reportedTotalCount;
+      if (pageNo === 1) regionIntersectionTotalCount = regionalTotalCount;
       if (reportedTotalCount > 0) totalPages = Math.max(totalPages, Math.ceil(reportedTotalCount / INTERSECTION_PAGE_ROWS));
       raw = page.items.filter((item): item is KlidIntersectionRecord => Boolean(item));
       if (reportedTotalCount === 0 && raw.length < INTERSECTION_PAGE_ROWS) totalPages = Math.max(totalPages, pageNo);
