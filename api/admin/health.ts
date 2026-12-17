@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { supabase } from "../_lib/supabase.js";
 
 type Request = { method?: string; headers?: Record<string, string | string[] | undefined> };
@@ -8,7 +9,9 @@ function allowHealthCheck(req: Request): boolean {
   const raw = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
   const forwarded = Array.isArray(raw) ? raw[0] : raw;
   const ip = String(forwarded ?? "unknown").split(",")[0].trim() || "unknown";
-  const now = Date.now(); const current = healthBuckets.get(ip);
+  const now = Date.now();
+  if (healthBuckets.size > 2000) for (const [key, value] of healthBuckets) if (now - value.startedAt >= 60_000) healthBuckets.delete(key);
+  const current = healthBuckets.get(ip);
   if (!current || now - current.startedAt >= 60_000) { healthBuckets.set(ip, { startedAt: now, count: 1 }); return true; }
   if (current.count >= 30) return false; current.count += 1; return true;
 }
@@ -27,7 +30,6 @@ function authorized(req: Request): boolean {
   const a = Buffer.from(expected), b = Buffer.from(supplied);
   return a.length === b.length && timingSafeEqual(a, b);
 }
-import { timingSafeEqual } from "node:crypto";
 export default async function handler(req: Request, res: Response) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return reply(res, 405, { ok: false, error: "Method not allowed" }); }
   if (!sameOrigin(req)) return reply(res, 403, { ok: false, error: "Cross-origin request denied" });
