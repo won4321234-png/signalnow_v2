@@ -153,6 +153,7 @@ function AppInner() {
     selectionMemoryRef.current.lockedIntersectionId = null;
     selectionMemoryRef.current.lockedCandidate = null;
     selectionMemoryRef.current.lastUserPosition = null;
+    currentRegionIdRef.current = nextRegionId;
     setRegionId(nextRegionId);
     setIntersections([]);
     setGroundTruthLayouts({});
@@ -197,8 +198,9 @@ function AppInner() {
         .then((result) => {
           const nextId = REGION_ID_BY_SIDO[result.siDo];
           if (!nextId || !result.legalCode) return;
-          setDetectedRegion(result);
           if (nextId !== currentRegionIdRef.current) handleRegionChange(nextId);
+          activeDistrictCodeRef.current = result.districtCode;
+          setDetectedRegion(result);
         })
         .catch(() => { mapRegionLookupPositionRef.current = null; });
     }
