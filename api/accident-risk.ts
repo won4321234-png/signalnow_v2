@@ -68,7 +68,7 @@ export default async function handler(req: Request,res: Response) {
   if(req.method&&req.method!=="GET"){res.setHeader("Allow","GET");return json(res,405,{error:"Method not allowed"});}
   if(!allow(req)) return json(res,429,{error:"Accident risk rate limit exceeded"});
   const siDo=String(req.query.siDo??"").trim(), guGun=String(req.query.guGun??"").trim();
-  if(!VALID_SIDO.has(siDo)||!/^\\d{3}$/.test(guGun)) return json(res,400,{error:"Valid siDo and guGun are required"});
+  if(!VALID_SIDO.has(siDo)||!/^\d{3}$/.test(guGun)) return json(res,400,{error:"Valid siDo and guGun are required"});
   const serviceKey=process.env.TRAFFIC_API_SERVICE_KEY?.trim();
   if(!serviceKey) return json(res,503,{error:"Accident risk service key is not configured"});
   const cacheKey=siDo+":"+guGun, now=Date.now(), cached=cache.get(cacheKey);
