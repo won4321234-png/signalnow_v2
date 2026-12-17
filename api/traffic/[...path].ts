@@ -35,9 +35,12 @@ function stringParam(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function numberParam(value: unknown, fallback: number): number {
+function numberParam(value: unknown, fallback: number): number | null {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  if (typeof value === "string" && !/^\\d+$/.test(value.trim())) return null;
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function clientKey(req: Request): string {
@@ -101,7 +104,8 @@ export default async function handler(req: Request, res: Response) {
   const pageNo = numberParam(req.query.pageNo, 1);
   const numOfRows = numberParam(req.query.numOfRows, 100);
   const crsrdId = stringParam(req.query.crsrdId);
-  if (crsrdId.length > 80) return jsonResponse(res, 400, { error: "Invalid crsrdId" });
+  if (pageNo === null || numOfRows === null) return jsonResponse(res, 400, { error: "Invalid pagination parameters" });
+  if (crsrdId && !/^[A-Za-z0-9_-]{1,80}$/.test(crsrdId)) return jsonResponse(res, 400, { error: "Invalid crsrdId" });
   if (pageNo > MAX_PAGE || numOfRows > MAX_ROWS) {
     return jsonResponse(res, 400, { error: "Invalid pagination parameters" });
   }
