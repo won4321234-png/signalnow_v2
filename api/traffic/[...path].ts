@@ -38,7 +38,7 @@ const MAX_PAGE = 1000;
 const MAX_ROWS = 100;
 const REQUEST_TIMEOUT_MS = 9000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 120;
+const RATE_LIMIT_MAX = 60;
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
 
 function jsonResponse(res: Response, status: number, body: unknown): void {
@@ -56,8 +56,8 @@ function numberParam(value: unknown, fallback: number): number {
 }
 
 function clientKey(req: Request): string {
-  const forwarded = req.headers?.["x-forwarded-for"];
-  const value = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const trusted = req.headers?.["x-vercel-forwarded-for"] ?? req.headers?.["x-forwarded-for"];
+  const value = Array.isArray(trusted) ? trusted[0] : trusted;
   return String(value ?? "unknown").split(",")[0].trim() || "unknown";
 }
 
@@ -83,13 +83,16 @@ function getServiceKey(): string {
   const key =
     process.env.TRAFFIC_API_SERVICE_KEY ||
     process.env.TRAFFIC_API_KEY ||
-    process.env.VITE_TRAFFIC_API_KEY ||
-    process.env.VITE_DATA_API_SERVICE_KEY ||
     "";
   return key.trim();
 }
 
 export default async function handler(req: Request, res: Response) {
+  const originHeader = req.headers?.origin;
+  const requestOrigin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+  const hostHeader = req.headers?.["x-forwarded-host"] ?? req.headers?.host;
+  const requestHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+  if (requestOrigin && (!requestHost || (() => { try { return new URL(requestOrigin).host.toLowerCase() !== requestHost.toLowerCase(); } catch { return true; } })())) return jsonResponse(res, 403, { error: "Cross-origin request denied" });
   if (req.method && req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return jsonResponse(res, 405, { error: "Method not allowed" });
