@@ -534,7 +534,7 @@ function AppInner() {
   }, [selectedId, intersections, searchIntersections, countdownNow]);
 
   const recentIntersections = useMemo(() => recentIds.map((id) => intersections.find((intersection) => intersection.crsrdId === id) ?? searchIntersections.find((intersection) => intersection.crsrdId === id)).filter((i): i is Intersection => i !== undefined), [recentIds, intersections, searchIntersections]);
-  const favoriteIntersections = useMemo(() => [...new Map([...intersections, ...searchIntersections].map((item) => [item.crsrdId, item])).values()].filter((item) => favorites.has(item.crsrdId)), [intersections, searchIntersections, favorites]);
+  const favoriteIntersections = useMemo(() => [...new Map<string, Intersection>([...intersections, ...searchIntersections].map((item): [string, Intersection] => [item.crsrdId, item])).values()].filter((item) => favorites.has(item.crsrdId)), [intersections, searchIntersections, favorites]);
   const recordRecent = useCallback((id: string) => setRecentIds((prev) => [id, ...prev.filter((r) => r !== id)].slice(0, MAX_RECENT)), []);
   const handleSelectIntersection = useCallback((intersectionId: string) => { setSelectedId(intersectionId); setSheetOpen(true); recordRecent(intersectionId); }, [recordRecent]);
   const handleAdvanceToNextIntersection = useCallback((candidate: IntersectionCandidate | undefined) => {
