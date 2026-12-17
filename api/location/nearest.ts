@@ -13,7 +13,7 @@ const DATA_CACHE_TTL_MS = 5 * 60 * 1000;
 const intersectionCache = new Map<string, { expiresAt: number; items: IntersectionRecord[] }>();
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
 const inFlightCache = new Map<string, Promise<IntersectionRecord[]>>();
-const SUPPORTED_REGIONS = new Set(["1100000000", "3100000000"]);
+const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","42","43","44","45","46","47","48","50","51","52","12"]);
 
 function jsonResponse(res: Response, status: number, body: unknown): void { res.status(status).setHeader("Cache-Control", "no-store, max-age=0").json(body); }
 function allowRequest(req: Request): boolean {
@@ -78,7 +78,7 @@ export default async function handler(req: Request, res: Response) {
   const lat = numberParam(req.query.lat); const lng = numberParam(req.query.lng); const accuracy = numberParam(req.query.accuracy); const stdgCd = typeof req.query.stdgCd === "string" ? req.query.stdgCd.trim() : "";
   const serviceKey = process.env.TRAFFIC_API_SERVICE_KEY || process.env.TRAFFIC_API_KEY || "";
   if (lat === null || lat < -90 || lat > 90 || lng === null || lng < -180 || lng > 180) return jsonResponse(res, 400, { error: "Valid lat and lng are required" });
-  if (!stdgCd || !SUPPORTED_REGIONS.has(stdgCd)) return jsonResponse(res, 400, { error: "Unsupported traffic region" });
+  if (!/^\\d{10}$/.test(stdgCd) || !VALID_SIDO.has(stdgCd.slice(0, 2))) return jsonResponse(res, 400, { error: "Unsupported traffic region" });
   if (accuracy !== null && (accuracy < 0 || accuracy > 5000)) return jsonResponse(res, 400, { error: "Invalid location accuracy" });
   if (!serviceKey.trim()) return jsonResponse(res, 500, { error: "Traffic API service key is not configured" });
   try {
