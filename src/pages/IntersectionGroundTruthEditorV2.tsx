@@ -128,10 +128,20 @@ export function IntersectionGroundTruthEditorV2() {
     setStorageHealth("checking");
     void fetch("/api/admin/health", { headers: { "X-Admin-Token": token }, cache: "no-store" })
       .then((response) => { if (!response.ok) throw new Error("storage health failed"); return response.json() as Promise<{ ok?: boolean }>; })
-      .then((result) => { if (active) setStorageHealth(result.ok ? "connected" : "disconnected"); })
-      .catch(() => { if (active) setStorageHealth("disconnected"); });
+      .then(async (result) => {
+        if (!active) return;
+        if (!result.ok) { setStorageHealth("disconnected"); return; }
+        setStorageHealth("connected");
+        const backupResponse = await fetch("/api/admin/ground-truth", { headers: { "X-Admin-Token": token }, cache: "no-store" });
+        if (!backupResponse.ok) throw new Error("Ground Truth DB 목록을 불러오지 못했습니다.");
+        const payload = await backupResponse.json() as GroundTruthExport;
+        const imported = intersectionLayoutRepository.importAll(payload, { persist: false });
+        if (imported.errors.length) throw new Error(imported.errors.slice(0, 3).join(" "));
+        if (active) refresh();
+      })
+      .catch((error) => { if (active) { setStorageHealth("disconnected"); setStatusMessage(error instanceof Error ? error.message : "Supabase 연결 확인 실패"); } });
     return () => { active = false; };
-  }, []);
+  }, [refresh]);
 
   const commitEdit = useCallback((next: ManualIntersectionLayout, direction = selectedDirection) => { if (!layout) return; setHistory((p) => [...p.slice(-39), { layout: structuredClone(layout), selectedDirection }]); setFuture([]); setLayout(next); setSaved(false); setSelectedDirection(direction); }, [layout, selectedDirection]);
 
