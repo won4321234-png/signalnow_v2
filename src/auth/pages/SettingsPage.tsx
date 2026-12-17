@@ -7,6 +7,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { useTheme } from "@/components/theme-provider";
 import { cn } from "@/lib/utils";
+import { LegalLinks } from "@/pages/LegalPages";
 import { useAuth } from "@/auth/hooks/useAuth";
 
 interface SettingsPageProps { onBack: () => void; }
@@ -51,7 +52,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <Separator />
         <SettingsRow label="안전 안내" description="운전 중에는 화면을 조작하지 말고 음성 안내를 활용하세요." ><Shield className="size-5 text-muted-foreground" /></SettingsRow>
       </SettingsSection>
-      <div className="mt-6"><Button variant="outline" className="w-full gap-2 rounded-xl text-destructive hover:text-destructive" onClick={() => { void logout; onBack(); }}><LogOut className="size-4" />로그아웃</Button></div>
+      <div className="mt-6"><LegalLinks className="mb-5" /><Button variant="outline" className="w-full gap-2 rounded-xl text-destructive hover:text-destructive" onClick={() => { void logout; onBack(); }}><LogOut className="size-4" />로그아웃</Button></div>
     </div>
   );
 }
