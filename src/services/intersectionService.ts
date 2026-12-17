@@ -48,13 +48,8 @@ let intersectionLoadPromise: Promise<Intersection[]> | null = null;
 let intersectionBackgroundPromise: Promise<void> | null = null;
 
 function getServiceKey(): string {
-  const serviceKey =
-    import.meta.env.VITE_TRAFFIC_API_KEY ??
-    import.meta.env.VITE_DATA_API_SERVICE_KEY;
-  if (!serviceKey) {
-    throw new Error("Traffic API service key is not set.");
-  }
-  return serviceKey;
+  // Public bundles must never contain the government API credential.
+  return "server-proxy";
 }
 
 function logDev(message: string, ...args: unknown[]): void {
