@@ -81,6 +81,7 @@ export default async function handler(req: Request,res: Response) {
       try { const current=await fetchDistrict(serviceKey,2024,siDo,district); if(current.length) return {areas:current,year:"2024"}; const previous=await fetchDistrict(serviceKey,2023,siDo,district); return {areas:previous,year:"2023"}; }
       catch { return {areas:[] as RiskArea[],year:"unavailable"}; }
     }));
+    if (results.every((result) => result.year === "unavailable")) return json(res,502,{error:"Accident risk provider unavailable"});
     const areas=[...new Map(results.flatMap((result)=>result.areas).map((area)=>[area.lat.toFixed(6)+":"+area.lng.toFixed(6)+":"+area.name,area])).values()];
     const year=results.some((result)=>result.year==="2024")?"2024":results.some((result)=>result.year==="2023")?"2023":"unavailable";
     cache.set(siDo,{expiresAt:now+CACHE_TTL_MS,areas,year});
