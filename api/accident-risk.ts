@@ -2,7 +2,7 @@ type Request = { method?: string; query: Record<string, unknown>; headers?: Reco
 type Response = { status: (code: number) => Response; setHeader: (name: string, value: string) => Response; json: (body: unknown) => void };
 type RiskArea = { lat: number; lng: number; name: string; causes: string[]; accidentCount: number };
 const API_URL = "https://apis.data.go.kr/B552061/accidentRiskArea/getRestAccidentRiskArea";
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000, REQUEST_TIMEOUT_MS = 8_000, RATE_WINDOW_MS = 60_000, RATE_MAX = 12;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000, REQUEST_TIMEOUT_MS = 9_000, RATE_WINDOW_MS = 60_000, RATE_MAX = 12;
 const cache = new Map<string, { expiresAt: number; areas: RiskArea[]; year: string }>();
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
 const DISTRICTS: Record<string, string[]> = {
