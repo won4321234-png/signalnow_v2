@@ -31,11 +31,8 @@ const debugEnabled = () => new URLSearchParams(window.location.search).get("debu
 const debugLog = (message: string, data: Record<string, unknown>) => { if (debugEnabled()) console.log(`[SignalNow debug] ${message}`, data); };
 function getActiveRegion() { return TRAFFIC_REGIONS[activeRegionId]; }
 function getServiceKey(): string {
-  // Production uses the same configured public service key for the browser-to-server
-  // fallback. The Vercel proxy may also have a server-only key; in that case the
-  // proxy ignores this value and uses its server environment variable.
-  const key = import.meta.env.VITE_TRAFFIC_API_KEY ?? import.meta.env.VITE_DATA_API_SERVICE_KEY;
-  return typeof key === "string" && key.trim() ? key.trim() : "server-proxy";
+  // Always use the same-origin server proxy; never inject service credentials into Vite bundles.
+  return "server-proxy";
 }
 function toNumber(value: string | number | undefined): number { const parsed = typeof value === "number" ? value : Number(value); return Number.isFinite(parsed) ? parsed : 0; }
 function toOptionalNumber(value: unknown): number | undefined { if (value === undefined || value === null || value === "") return undefined; const parsed = typeof value === "number" ? value : Number(value); return Number.isFinite(parsed) && parsed >= 0 ? parsed / 1000 : undefined; }
