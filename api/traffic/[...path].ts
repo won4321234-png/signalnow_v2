@@ -14,26 +14,10 @@ const API_BASE_URL = "https://apis.data.go.kr/B551982/rti";
 const ALLOWED_PATHS = new Set(["crsrd_map_info", "tl_drct_info"]);
 // Province-level traffic API region codes. Upstream coverage is still authoritative:
 // an allowed code does not imply that the provider has data for every area.
-const SUPPORTED_REGIONS = new Set([
-  "1100000000", // Seoul
-  "2600000000", // Busan
-  "2700000000", // Daegu
-  "2800000000", // Incheon
-  "1200000000", // Jeonnam-Gwangju Integrated Special City (current code)
-  "2900000000", // legacy Gwangju code retained for provider compatibility
-  "3000000000", // Daejeon
-  "3100000000", // Ulsan
-  "3611000000", // Sejong
-  "4100000000", // Gyeonggi
-  "4200000000", // Gangwon
-  "4300000000", // Chungbuk
-  "4400000000", // Chungnam
-  "4500000000", // Jeonbuk
-  "4600000000", // legacy Jeollanam-do code retained for provider compatibility
-  "4700000000", // Gyeongbuk
-  "4800000000", // Gyeongnam
-  "5000000000", // Jeju
-]);
+const VALID_SIDO = new Set(["11","26","27","28","29","30","31","36","41","42","43","44","45","46","47","48","50","51","52","12"]);
+function isValidRegionCode(code: string): boolean {
+  return code === "ALL" || /^\\d{10}$/.test(code) && VALID_SIDO.has(code.slice(0, 2));
+}
 const MAX_PAGE = 1000;
 const MAX_ROWS = 100;
 const REQUEST_TIMEOUT_MS = 9000;
@@ -108,7 +92,7 @@ export default async function handler(req: Request, res: Response) {
   }
 
   const stdgCd = stringParam(req.query.stdgCd);
-  if (stdgCd !== "ALL" && !SUPPORTED_REGIONS.has(stdgCd)) {
+  if (!isValidRegionCode(stdgCd)) {
     return jsonResponse(res, 400, { error: "Unsupported traffic region" });
   }
 
