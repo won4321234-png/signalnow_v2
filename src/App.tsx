@@ -26,7 +26,7 @@ const MAX_RECENT = 5;
 const SIGNAL_REFRESH_BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 type AccidentRiskArea = { lat: number; lng: number; name: string; causes: string[]; accidentCount: number };
 type DetectedRegion = { siDo: string; guGun: string; legalCode: string; districtCode: string; siDoName: string; guGunName: string; fullName: string };
-const REGION_ID_BY_SIDO: Record<string, TrafficRegionId> = { "11":"seoul","26":"busan","27":"daegu","28":"incheon","29":"gwangju","30":"daejeon","31":"ulsan","36":"sejong","41":"gyeonggi","42":"gangwon","43":"chungbuk","44":"chungnam","45":"jeonbuk","46":"jeonnam","47":"gyeongbuk","48":"gyeongnam","50":"jeju","51":"gangwon","52":"jeonbuk","12":"gwangju" };
+const REGION_ID_BY_SIDO: Record<string, TrafficRegionId> = { "11":"seoul","26":"busan","27":"daegu","28":"incheon","29":"gwangju","30":"daejeon","31":"ulsan","36":"sejong","41":"gyeonggi","51":"gangwon","43":"chungbuk","44":"chungnam","52":"jeonbuk","46":"jeonnam","47":"gyeongbuk","48":"gyeongnam","50":"jeju" };
 type Page = "map" | "mypage" | "settings";
 type Viewport = { south: number; west: number; north: number; east: number };
 type DebugInfo = { apiStatus: string; itemCount: number; targetId: string; matched: boolean; extractedCount: number; finalCount: number; state: string; reason: string; signalDiagnostics: SignalDiagnostic[]; receivedAt: number | null };
@@ -45,7 +45,7 @@ function getCountdownSignals(signals: TrafficSignal[], receivedAt: number, now: 
 
 function getStoredRegion(): TrafficRegionId {
   const stored = window.localStorage.getItem("signalnow-region");
-  return stored && Object.prototype.hasOwnProperty.call(TRAFFIC_REGIONS, stored) && TRAFFIC_REGIONS[stored as TrafficRegionId].availability === "active" ? stored as TrafficRegionId : DEFAULT_TRAFFIC_REGION;
+  return stored && Object.prototype.hasOwnProperty.call(TRAFFIC_REGIONS, stored) ? stored as TrafficRegionId : DEFAULT_TRAFFIC_REGION;
 }
 
 function AppInner() {
