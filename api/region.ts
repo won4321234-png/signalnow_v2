@@ -1,6 +1,6 @@
 type Request = { method?: string; query: Record<string, unknown>; headers?: Record<string, string | string[] | undefined> };
 type Response = { status: (code: number) => Response; setHeader: (name: string, value: string) => Response; json: (body: unknown) => void };
-type RegionResult = { siDo: string; guGun: string; legalCode: string; siDoName: string; guGunName: string; fullName: string };
+type RegionResult = { siDo: string; guGun: string; legalCode: string; districtCode: string; siDoName: string; guGunName: string; fullName: string };
 const API_URL = "https://dapi.kakao.com/v2/local/geo/coord2regioncode.json";
 const TTL_MS = 30 * 60 * 1000, RATE_WINDOW_MS = 60_000, RATE_MAX = 30;
 const PROVINCES: Record<string,string> = { "11":"서울특별시","26":"부산광역시","27":"대구광역시","28":"인천광역시","29":"광주광역시","30":"대전광역시","31":"울산광역시","36":"세종특별자치시","41":"경기도","42":"강원특별자치도","43":"충청북도","44":"충청남도","45":"전북특별자치도","46":"전라남도","47":"경상북도","48":"경상남도","50":"제주특별자치도","51":"강원특별자치도","52":"전북특별자치도","12":"전남광주통합특별시" };
@@ -31,7 +31,7 @@ export default async function handler(req:Request,res:Response){
   const siDo=legal.code.slice(0,2),guGun=legal.code.slice(2,5),siDoName=legal.region_1depth_name||PROVINCES[siDo]||"";
   const guGunName=legal.region_2depth_name||legal.region_3depth_name||"";
   if(!PROVINCES[siDo]||!guGunName)return respond(res,422,{error:"Unsupported Korean administrative region"});
-  const result:RegionResult={siDo,guGun,legalCode:legal.code,siDoName,guGunName,fullName:[siDoName,guGunName].filter(Boolean).join(" ")};
+  const result:RegionResult={siDo,guGun,legalCode:legal.code,districtCode:siDo+guGun+"00000",siDoName,guGunName,fullName:[siDoName,guGunName].filter(Boolean).join(" ")};
   cache.push({lat,lng,expiresAt:Date.now()+TTL_MS,result});while(cache.length>500)cache.shift();
   return res.status(200).setHeader("Cache-Control","private, max-age=300").json({...result,cached:false});
  }catch{return respond(res,502,{error:"Reverse geocoding unavailable"});}
