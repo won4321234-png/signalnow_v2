@@ -600,10 +600,10 @@ function AppInner() {
               <button type="button" aria-pressed={viewMode === "driver"} onClick={() => changeViewMode("driver")} className={cn("min-h-12 min-w-20 rounded-lg px-4 text-sm font-bold", viewMode === "driver" ? "bg-card text-foreground shadow" : "text-muted-foreground")}>운전</button>
               <button type="button" aria-pressed={viewMode === "pedestrian"} onClick={() => changeViewMode("pedestrian")} className={cn("min-h-12 min-w-20 rounded-lg px-4 text-sm font-bold", viewMode === "pedestrian" ? "bg-card text-foreground shadow" : "text-muted-foreground")}>보행</button>
             </div>
-            <button type="button" onClick={() => setMapViewOpen(true)} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
+            <button type="button" onClick={onOpenMap} className="min-h-12 min-w-20 rounded-xl border border-border/30 bg-card px-5 text-sm font-bold">지도</button>
           </header>
           <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", viewMode === "driver" ? (simulatorEnabled ? "pb-[calc(7.25rem+env(safe-area-inset-bottom))]" : "pb-[max(0.5rem,env(safe-area-inset-bottom))]") : "overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4")}>
-            {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
+            {viewMode === "driver" ? <DriverSignalCard route={forwardRoute} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} location={activeLocation} regionName={region.name} locationError={locationError} locationLoading={locationLoading} onOpenMap={() => setMapViewOpen(true)} /> : <PedestrianFocusView intersections={pedestrianCandidates} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
           <div className={cn("absolute inset-0 transition-[padding] duration-300 ease-out", sheetOpen ? "lg:pr-[var(--signal-desktop-sheet-width)]" : "lg:pr-0")}><KakaoMap routeDrawingEnabled={simulatorEnabled && mapViewOpen && (routeStage==="picking_origin"||routeStage==="picking_destination")} routeDraftPoints={routeDraftPoints} routeEndpoints={routeEndpoints} onRoutePoint={handleRoutePoint} intersections={intersections} forwardRouteIds={forwardRouteIds} selectedIntersection={selectedIntersection} selectedIntersectionId={selectedId} favoriteIds={favorites} viewMode={viewMode} region={region} onSelectIntersection={handleSelectIntersection} onViewportChange={handleViewportChange} onLocationUpdate={setGpsLocation} locationOverride={simSample ? {lat:simSample.lat,lng:simSample.lng,accuracy:1,heading:simSample.heading,speedMps:simSample.speedMps} : null} simulationActive={simulatorEnabled && Boolean(simSample)} sheetOpen={sheetOpen} /></div>
@@ -632,7 +632,7 @@ function formatRouteDistance(distanceMeters: number): string {
   return `${Math.max(0, Math.round(distanceMeters / step) * step)}m`;
 }
 
-function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route: IntersectionCandidate[]; receivedAtFor: (id: string) => number | null; now: number; onAdvanceNext: () => void }) {
+function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext, location, regionName, locationError, locationLoading, onOpenMap }: { route: IntersectionCandidate[]; receivedAtFor: (id: string) => number | null; now: number; onAdvanceNext: () => void; location: GeoCoords | null; regionName: string; locationError: string | null; locationLoading: boolean; onOpenMap: () => void }) {
   const current = route[0] ?? null;
   const nextCandidate = route[1] ?? null;
   const nextIntersection = nextCandidate?.intersection ?? null;
@@ -646,7 +646,7 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
   const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
   const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
   if (!intersection) {
-    const gps = activeLocation;
+    const gps = location;
     const gpsHealthy = Boolean(gps && Number.isFinite(gps.accuracy) && gps.accuracy <= 150);
     const gpsLabel = gpsHealthy
       ? `GPS 수신 양호 · ${region.name}`
