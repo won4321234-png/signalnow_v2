@@ -25,7 +25,7 @@ import { SettingsPage } from "@/auth/pages/SettingsPage";
 const MAX_RECENT = 5;
 const SIGNAL_REFRESH_BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 type AccidentRiskArea = { lat: number; lng: number; name: string; causes: string[]; accidentCount: number };
-type DetectedRegion = { siDo: string; guGun: string; legalCode: string; siDoName: string; guGunName: string; fullName: string };
+type DetectedRegion = { siDo: string; guGun: string; legalCode: string; districtCode: string; siDoName: string; guGunName: string; fullName: string };
 const REGION_ID_BY_SIDO: Record<string, TrafficRegionId> = { "11":"seoul","26":"busan","27":"daegu","28":"incheon","29":"gwangju","30":"daejeon","31":"ulsan","36":"sejong","41":"gyeonggi","42":"gangwon","43":"chungbuk","44":"chungnam","45":"jeonbuk","46":"jeonnam","47":"gyeongbuk","48":"gyeongnam","50":"jeju","51":"gangwon","52":"jeonbuk","12":"gwangju" };
 type Page = "map" | "mypage" | "settings";
 type Viewport = { south: number; west: number; north: number; east: number };
@@ -70,6 +70,7 @@ function AppInner() {
   const [detectedRegion, setDetectedRegion] = useState<DetectedRegion | null>(null);
   const regionLookupPositionRef = useRef<{lat:number;lng:number;at:number}|null>(null);
   const regionLookupControllerRef = useRef<AbortController | null>(null);
+  const locationViewportRef = useRef<{lat:number;lng:number;districtCode:string}|null>(null);
   const regionLookupSequenceRef = useRef(0);
   const [mapViewOpen, setMapViewOpen] = useState(false);
   const currentRegionIdRef = useRef(regionId);
@@ -200,7 +201,7 @@ function AppInner() {
     }
   }, []);
 
-  useEffect(() => { configureTrafficRegion(regionId, detectedRegion?.legalCode); }, [regionId, detectedRegion?.legalCode]);
+  useEffect(() => { configureTrafficRegion(regionId, detectedRegion?.districtCode); }, [regionId, detectedRegion?.districtCode]);
   useEffect(() => {
     if (!activeLocation || activeLocation.accuracy > 500) return;
     const previous = regionLookupPositionRef.current;
@@ -220,11 +221,11 @@ function AppInner() {
         const nextId=REGION_ID_BY_SIDO[result.siDo];
         if(nextId!==currentRegionIdRef.current){
           currentRegionIdRef.current=nextId; setRegionId(nextId); window.localStorage.setItem("signalnow-region",nextId);
-          configureTrafficRegion(nextId,result.legalCode); spokenIntersectionIdsRef.current.clear(); viewportRequestRef.current++; signalRequestRef.current++;
+          configureTrafficRegion(nextId,result.districtCode); spokenIntersectionIdsRef.current.clear(); viewportRequestRef.current++; signalRequestRef.current++;
           signalDataRef.current.clear(); signalReceivedAtRef.current.clear(); signalRefreshRetryRef.current.clear(); signalRouteRequestRef.current.clear();
           groundTruthRequestRef.current.clear(); groundTruthResolvedRef.current.clear(); selectionMemoryRef.current={lockedIntersectionId:null};
           setIntersections([]); setGroundTruthLayouts({}); setSearchIntersections([]); setSearchReady(false); setSelectedId(null); setSignalStatus({}); setStatus("idle");
-        } else configureTrafficRegion(nextId,result.legalCode);
+        } else configureTrafficRegion(nextId,result.districtCode);
       })
       .catch(()=>{ if(sequence===regionLookupSequenceRef.current) regionLookupPositionRef.current=null; /* Location enrichment is optional; retain the last working region. */ })
       .finally(()=>{window.clearTimeout(timer);if(regionLookupControllerRef.current===controller)regionLookupControllerRef.current=null;});
@@ -242,6 +243,22 @@ function AppInner() {
       .finally(() => window.clearTimeout(timeout));
     return () => { cancelled = true; controller.abort(); window.clearTimeout(timeout); };
   }, [detectedRegion?.siDo, detectedRegion?.guGun]);
+  useEffect(() => {
+    if (mapViewOpen || !activeLocation || !detectedRegion?.districtCode || activeLocation.accuracy > 500) return;
+    const previous = locationViewportRef.current;
+    if (previous && previous.districtCode === detectedRegion.districtCode && distanceBetweenMeters({lat:previous.lat,lng:previous.lng},activeLocation) < 250) return;
+    locationViewportRef.current = {lat:activeLocation.lat,lng:activeLocation.lng,districtCode:detectedRegion.districtCode};
+    const requestId = ++viewportRequestRef.current;
+    const padLat = 0.03, padLng = 0.035;
+    setStatus("loading");
+    void loadIntersectionsForViewport({south:activeLocation.lat-padLat,west:activeLocation.lng-padLng,north:activeLocation.lat+padLat,east:activeLocation.lng+padLng})
+      .then(items => {
+        if (requestId !== viewportRequestRef.current || mapViewOpen) return;
+        const hydrated = items.map(item => { const cached = signalDataRef.current.get(item.crsrdId); return cached ? {...item,signals:cached} : item; });
+        setIntersections(hydrated); setStatus("success");
+      })
+      .catch(() => { if(requestId===viewportRequestRef.current) setStatus("error"); });
+  }, [activeLocation?.lat,activeLocation?.lng,activeLocation?.accuracy,detectedRegion?.districtCode,mapViewOpen]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||simDatasetLoadedRef.current)return;let cancelled=false;const pad=.095;void loadIntersectionsForViewport({south:region.center.lat-pad,west:region.center.lng-pad,north:region.center.lat+pad,east:region.center.lng+pad}).then(loaded=>{if(cancelled)return;setIntersections(current=>{const merged=new Map(current.map(item=>[item.crsrdId,item]));for(const item of loaded)merged.set(item.crsrdId,{...item,signals:merged.get(item.crsrdId)?.signals??item.signals});return[...merged.values()];});simDatasetLoadedRef.current=true;}).catch(error=>{if(!cancelled)setSimError(error instanceof Error?error.message:String(error));});return()=>{cancelled=true;};},[simulatorEnabled,simModule,region.center.lat,region.center.lng]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||intersections.length<3||routeStage==="ready"||routeStage==="picking_origin"||routeStage==="picking_destination")return;const key=simScenario+":"+intersections.map(item=>item.crsrdId+"@"+item.mapCtptIntLat+","+item.mapCtptIntLot).join("|");if(simRouteKeyRef.current===key)return;simRouteKeyRef.current=key;const route=simModule.buildDriveRoute(intersections,region.center,simScenario);if(!route){setSimError("실제 교차로 데이터가 부족해 경로를 생성하지 못했습니다. 울산 지도 중심 주변 교차로 로딩을 확인하세요.");setSimRoute(null);simStateRef.current=null;setSimSample(null);return;}const state=simModule.createDriveSimulation(route);simStateRef.current=state;selectionMemoryRef.current={lockedIntersectionId:null};setSimRoute(route);setSimSample(simModule.sampleDriveSimulation(route,state,simNoiseEnabled));setSimError(null);setSimPlaying(false);},[simulatorEnabled,simModule,intersections,region.center.lat,region.center.lng,simScenario,routeStage]);
   useEffect(()=>{if(!simulatorEnabled||!simModule||!simRoute||!simPlaying)return;const timer=window.setInterval(()=>{const current=simStateRef.current;if(!current)return;const tick=simModule.advanceDriveSimulation(simRoute,current,200,simMultiplier,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);if(tick.state.distanceMeters>=simRoute.totalDistanceMeters)setSimPlaying(false);},200);return()=>window.clearInterval(timer);},[simulatorEnabled,simModule,simRoute,simPlaying,simMultiplier,simNoiseEnabled]);
