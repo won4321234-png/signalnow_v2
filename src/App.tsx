@@ -646,16 +646,21 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
   const straightSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: straight, receivedAt, now });
   const leftSnapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName, signal: left, receivedAt, now });
   if (!intersection) return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-between gap-2"><div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><div className="relative mb-6 grid size-24 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border-2 border-primary/20" /><span className="absolute inset-3 animate-pulse rounded-full bg-primary/10" /><span className="relative size-3 rounded-full bg-primary shadow-[0_0_18px_#1687ff88]" /></div><h1 className="text-xl font-black">전방 교차로 탐색 중</h1><p className="mt-2 max-w-sm text-sm font-semibold text-muted-foreground">주변 교차로 및 진행 방향을 확인하고 있습니다</p></div><button type="button" disabled className="flex min-h-12 w-full shrink-0 cursor-not-allowed items-center justify-center rounded-xl bg-slate-200 px-4 py-3 text-sm font-extrabold text-slate-400">다음 교차로 탐색 중</button></section>;
-  const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>, compact = false) => {
+  const tile = (label: string, item: ReturnType<typeof createLiveSignalSnapshot>) => {
     const live = toCompactLiveSignalSnapshot(item);
     const seconds = live.endAt === null ? null : Math.max(0, Math.ceil((live.endAt - now) / 1000));
-    const tileStatus = item.status === "live" ? seconds !== null ? "live" : "stale" : item.status === "stale" ? "stale" : "unavailable";
-    const color = tileStatus !== "live" ? "#64748B" : live.phaseColor === "green" ? "#16A34A" : live.phaseColor === "yellow" ? "#D97706" : "#DC2626";
-    const textColor = tileStatus !== "live" ? "text-muted-foreground" : "text-white";
-    return <div className={cn("flex min-w-0 flex-col justify-between rounded-2xl border border-border/30 bg-card", compact ? "min-h-20 p-3" : "min-h-[clamp(7rem,18svh,10rem)] rounded-2xl p-3 shadow-sm sm:min-h-44 sm:p-5")}>
-      <div className="flex items-center gap-2"><span className={cn("size-3 shrink-0 rounded-full", tileStatus === "stale" && "animate-pulse")} style={{ backgroundColor: color }} /><span className={cn("font-extrabold", compact ? "text-xs" : "text-base")}>{label}</span></div>
-      <div className={cn("text-center font-black tabular-nums tracking-tight", compact ? "text-xl" : "text-5xl sm:text-7xl", textColor)} style={compact ? undefined : { color: tileStatus === "live" ? color : "#64748B" }}>{tileStatus === "live" ? seconds : "--"}{tileStatus === "live" && <span className={cn("ml-1", compact ? "text-xs" : "text-xl")}>초</span>}</div>
-      <p className={cn("text-center font-bold text-muted-foreground", compact ? "text-[10px]" : "text-sm")}>{tileStatus === "live" ? "실시간" : tileStatus === "stale" ? "신호 확인 중" : "신호 정보 없음"}</p>
+    const tileStatus = item.status === "live" ? "live" : item.status === "stale" ? "stale" : "unavailable";
+    const phase = tileStatus === "live" ? live.phaseColor : null;
+    const cardTone = phase === "green" ? "bg-emerald-950/90 border-2 border-emerald-500" : phase === "red" ? "bg-rose-950/90 border-2 border-rose-500" : phase === "yellow" ? "bg-amber-950/90 border-2 border-amber-500" : "bg-[#131B2E] border border-slate-800";
+    const badgeTone = phase === "green" ? "bg-emerald-500 text-slate-950" : phase === "red" ? "bg-rose-500 text-white" : phase === "yellow" ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400";
+    const badgeLabel = phase === "green" ? "진행 · 실시간" : phase === "red" ? "정지 · 실시간" : phase === "yellow" ? "주의 · 실시간" : tileStatus === "stale" ? "확인 중" : "미연동";
+    return <div className={cn("flex min-h-[220px] min-w-0 flex-1 flex-col items-center justify-between rounded-2xl p-3 shadow-lg sm:p-5", cardTone)}>
+      <div className="w-full text-center text-base font-extrabold text-slate-200">{label}</div>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+        <div className="text-6xl font-black tabular-nums tracking-tighter text-white sm:text-7xl">{tileStatus === "live" && seconds !== null ? seconds : "--"}</div>
+        {tileStatus === "live" && seconds !== null && <span className="mt-1 text-sm font-bold text-white/80">초</span>}
+      </div>
+      <span className={cn("inline-flex min-h-9 items-center justify-center rounded-full px-3 py-2 text-center text-xs font-black", badgeTone)}>{badgeLabel}</span>
     </div>;
   };
   const routeSignalSummary = (candidate: IntersectionCandidate) => {
@@ -666,13 +671,15 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
       const signal = approachSignals.find((entry) => entry.movement === movement) ?? null;
       const snapshot = createLiveSignalSnapshot({ mode: "driver", intersectionName: item.crsrdNm, signal, receivedAt: itemReceivedAt, now });
       const seconds = snapshot.endAt === null ? null : Math.max(0, Math.ceil((snapshot.endAt - now) / 1000));
-      const color = snapshot.status !== "live" ? "text-muted-foreground" : snapshot.phaseColor === "green" ? "text-signal-green" : snapshot.phaseColor === "yellow" ? "text-signal-yellow" : snapshot.phaseColor === "red" ? "text-signal-red" : "text-muted-foreground";
       const label = movement === "Straight" ? "직진" : "좌회전";
-      const hasLiveCountdown = snapshot.status === "live" && seconds !== null; const waiting = snapshot.status === "stale" || snapshot.status === "live" && seconds === null; const background = hasLiveCountdown ? snapshot.phaseColor === "green" ? "#16A34A" : snapshot.phaseColor === "yellow" ? "#D97706" : "#DC2626" : waiting ? "#92400E" : "#475569"; return <span className="whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-extrabold text-white tabular-nums" style={{ backgroundColor: background }}>{label} {hasLiveCountdown ? `${seconds}초` : waiting ? "확인 중" : "미연동"}</span>;
+      const hasLiveCountdown = snapshot.status === "live" && seconds !== null;
+      const livePhase = snapshot.status === "live" ? snapshot.phaseColor : null;
+      const tone = livePhase === "green" ? "bg-emerald-600 text-white" : livePhase === "red" ? "bg-rose-600 text-white" : "bg-slate-800 text-slate-400";
+      return <span className={cn("whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-extrabold tabular-nums", tone)}>{label} {hasLiveCountdown ? `${seconds}초` : snapshot.status === "live" ? "실시간" : snapshot.status === "stale" ? "확인 중" : "미연동"}</span>;
     };
     return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;
   };
-  return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col justify-between gap-2">
+  return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col gap-2">
     <div className="min-w-0 shrink-0">
       <div className="flex min-w-0 items-center gap-3">
         <h1 className="min-w-0 flex-1 truncate text-xl font-black tracking-tight">{intersectionName}</h1>
@@ -680,15 +687,15 @@ function DriverSignalCard({ route, receivedAtFor, now, onAdvanceNext }: { route:
       </div>
       <p className="mt-1 truncate whitespace-nowrap text-[10px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p>
     </div>
-    <div className="grid shrink-0 grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
-    <div className="min-h-0 space-y-1.5 overflow-hidden">
-      {route.slice(1, 3).map((candidate, index) => <div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-muted/30 px-3 py-2">
-        <div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold text-muted-foreground">{index === 0 ? "2순위 · 다음" : "3순위 · 다다음"}</p><p className="truncate text-sm font-bold">{candidate.intersection.crsrdNm}</p></div>
-        <div className="flex shrink-0 flex-col items-end gap-1"><span className="text-sm font-black tabular-nums text-primary">{formatRouteDistance(candidate.distanceMeters)} 앞</span>{routeSignalSummary(candidate)}</div>
+    <div className="grid min-h-[220px] flex-1 grid-cols-2 gap-3">{tile("직진", straightSnapshot)}{tile("좌회전", leftSnapshot)}</div>
+    <div className="min-h-0 shrink-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0B1220] divide-y divide-slate-800">
+      {route.slice(1, 3).map((candidate, index) => <div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2">
+        <div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold text-slate-500">{index === 0 ? "2순위 · 다음" : "3순위 · 다다음"}</p><p className="truncate text-sm font-bold text-slate-200">{candidate.intersection.crsrdNm}</p></div>
+        <div className="flex shrink-0 flex-col items-end gap-1"><span className="text-sm font-black tabular-nums text-slate-300">{formatRouteDistance(candidate.distanceMeters)} 앞</span>{routeSignalSummary(candidate)}</div>
       </div>)}
     </div>
-    <button type="button" disabled={!nextIntersection} onClick={onAdvanceNext} className="mt-auto flex min-h-12 w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400">
-      {nextIntersection ? `다음 교차로 수동 넘김 · ${nextIntersection.crsrdNm}` : "다음 교차로 탐색 중"}
+    <button type="button" disabled={!nextIntersection} onClick={onAdvanceNext} className="flex min-h-[54px] w-full shrink-0 items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400">
+      다음 교차로로 넘기기
     </button>
   </section>;
 }
