@@ -390,12 +390,14 @@ function AppInner() {
       .then((result) => {
         if (requestId !== signalRequestRef.current) return;
         const receivedAt = Date.now();
-        signalDataRef.current.set(selectedId, result.signals);
-        signalReceivedAtRef.current.set(selectedId, receivedAt);
-        setCountdownNow(receivedAt);
-        if (result.status === "success" && result.signals.length > 0) signalRefreshRetryRef.current.delete(selectedId);
+        if (result.status === "success" && result.signals.length > 0) {
+          signalDataRef.current.set(selectedId, result.signals);
+          signalReceivedAtRef.current.set(selectedId, receivedAt);
+          setCountdownNow(receivedAt);
+          signalRefreshRetryRef.current.delete(selectedId);
+          setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === selectedId ? { ...intersection, signals: result.signals } : intersection));
+        }
         setSignalStatus((prev) => ({ ...prev, [selectedId]: result.status }));
-        setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === selectedId ? { ...intersection, signals: result.signals } : intersection));
       })
       .catch(() => {
         if (requestId !== signalRequestRef.current) return;
@@ -763,7 +765,7 @@ function AppInner() {
           </div>
           <div className="absolute right-3 top-16 z-50 w-[min(340px,calc(100vw-1.5rem))] lg:right-auto lg:left-4"><SearchPanel hideModeToggle mode={viewMode} onModeChange={changeViewMode} intersections={intersections} searchIntersections={searchIntersections} searchLoading={searchLoading} searchReady={searchReady} onLoadSearchIntersections={handleLoadSearchIntersections} onSelect={handleSelectIntersection} onSearchFocus={() => setSheetOpen(false)} region={region} regions={Object.values(TRAFFIC_REGIONS)} onRegionChange={handleRegionChange} /></div>
           <Header sidePanelOpen={sheetOpen} onLoginClick={handleLoginClick} onProfileClick={handleProfileClick} floating intersections={[]} />
-          {selectedSignalStatus === "error" && <div className="absolute bottom-4 left-4 right-4 z-[60] rounded-xl bg-background/95 px-4 py-3 text-xs text-destructive">최신 신호 데이터를 확인할 수 없습니다. 이전 신호는 표시하지 않습니다.</div>}
+          {selectedSignalStatus === "error" && <div className="absolute bottom-4 left-4 right-4 z-[60] rounded-xl bg-background/95 px-4 py-3 text-xs text-destructive">최신 신호 갱신이 지연되고 있습니다. 유효한 이전 카운트다운은 최대 6초간 유지됩니다.</div>}
           {debug && <div className="absolute bottom-4 right-4 z-[70] rounded-xl border bg-background/95 px-3 py-2 text-[11px]">SignalNow Debug</div>}
           <BottomSheet open={sheetOpen} intersection={selectedIntersection} favoriteIntersections={favoriteIntersections} liveSignalReceived={Boolean(selectedId && selectedSignalStatus === "success" && signalReceivedAtRef.current.has(selectedId) && selectedIntersection?.signals.length)} status={panelStatus} signalLoading={signalLoadingId === selectedId} viewMode={viewMode} favorites={favorites} recent={recentIntersections} onToggleFavorite={handleToggleFavorite} onSelectRecent={handleSelectIntersection} onClearRecent={handleClearRecent} onClose={handleCloseSheet} />
         </div>}

@@ -135,7 +135,7 @@ export function useCurrentLocation(): UseCurrentLocationResult {
       const previousFix = previousSpeedFixRef.current;
       const elapsedSeconds = previousFix ? (timestamp - previousFix.timestamp) / 1000 : 0;
       const derivedSpeedMps = previousFix && elapsedSeconds >= 0.5 && elapsedSeconds <= 10 && accuracy <= 30 && previousFix.accuracy <= 30
-        ? distanceMeters(previousFix as GeoCoords, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy, heading: null, speedMps: 0 }) / elapsedSeconds
+        ? distanceMeters({ ...previousFix, heading: null, speedMps: 0 }, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy, heading: null, speedMps: 0 }) / elapsedSeconds
         : null;
       previousSpeedFixRef.current = { lat: pos.coords.latitude, lng: pos.coords.longitude, timestamp, accuracy };
       const rawSpeedMps = pos.coords.speed;
