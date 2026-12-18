@@ -38,7 +38,7 @@ function stringParam(value: unknown): string {
 function numberParam(value: unknown, fallback: number): number | null {
   if (value === undefined) return fallback;
   if (typeof value !== "string" && typeof value !== "number") return null;
-  if (typeof value === "string" && !/^\\d+$/.test(value.trim())) return null;
+  if (typeof value === "string" && !/^\d+$/.test(value.trim())) return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
