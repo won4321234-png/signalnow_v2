@@ -11,6 +11,8 @@ function clientIp(req:Request){const raw=req.headers?.["x-vercel-forwarded-for"]
 function allowed(req:Request){const now=Date.now(),ip=clientIp(req);if(buckets.size>4000)for(const [key,b] of buckets)if(now-b.startedAt>RATE_WINDOW_MS)buckets.delete(key);const b=buckets.get(ip);if(!b||now-b.startedAt>=RATE_WINDOW_MS){buckets.set(ip,{startedAt:now,count:1});return true;}if(b.count>=RATE_MAX)return false;b.count++;return true;}
 function distance(a:number,b:number,c:number,d:number){const r=Math.PI/180,dl=(c-a)*r,dg=(d-b)*r,x=Math.sin(dl/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(dg/2)**2;return 6371000*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
 export default async function handler(req:Request,res:Response){
+ const now=Date.now();
+ for(let i=cache.length-1;i>=0;i--)if(cache[i].expiresAt<=now)cache.splice(i,1);
  const origin=req.headers?.origin,host=req.headers?.["x-forwarded-host"]??req.headers?.host,o=Array.isArray(origin)?origin[0]:origin,h=Array.isArray(host)?host[0]:host;
  if(o&&(!h||(()=>{try{return new URL(o).host.toLowerCase()!==h.toLowerCase();}catch{return true;}})()))return respond(res,403,{error:"Cross-origin request denied"});
  if(req.method&&req.method!=="GET"){res.setHeader("Allow","GET");return respond(res,405,{error:"Method not allowed"});}
