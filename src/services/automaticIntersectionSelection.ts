@@ -234,7 +234,7 @@ export function projectIntersectionsOntoRoute(
     const target = { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot };
     let best: { crossTrack: number; routeDistance: number; heading: number } | null = null;
     for (const segment of segments) {
-      const referenceHeading = userHeading !== undefined ? userHeading : routeHeadingAtUser;
+      const referenceHeading = userHeading !== null && userHeading !== undefined ? userHeading : routeHeadingAtUser;
       if (referenceHeading !== null && referenceHeading !== undefined && angularDifferenceDegrees(referenceHeading, segment.heading) > 25) continue;
       const meanLat = radians((segment.a.lat + segment.b.lat + target.lat) / 3);
       const mx = 111_320 * Math.max(0.01, Math.cos(meanLat)), my = 111_320;
@@ -247,7 +247,7 @@ export function projectIntersectionsOntoRoute(
       if (!best || crossTrack < best.crossTrack) best = { crossTrack, routeDistance: segment.start + t * segment.length, heading: segment.heading };
     }
     if (!best || best.crossTrack > Math.min(15, maxCrossTrackMeters) || best.routeDistance < userRouteProgress - 10) continue;
-    const referenceHeading = userHeading !== undefined ? userHeading : routeHeadingAtUser;
+    const referenceHeading = userHeading !== null && userHeading !== undefined ? userHeading : routeHeadingAtUser;
     if (referenceHeading !== null && referenceHeading !== undefined && angularDifferenceDegrees(referenceHeading, best.heading) > 25) continue;
     const matched = matchApproach(intersection, best.heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], 25);
     const distanceMeters = distanceBetweenMeters(user, target);
