@@ -66,11 +66,10 @@ function toNumber(value: string | number | undefined): number {
 // KLID uses out-of-range sentinel values (including 250/255) for unavailable
 // countdowns. Never coerce missing or malformed values to a visible zero.
 function toRemainingSeconds(value: string | number | undefined): number | undefined {
-  if (value === undefined || value === null || (typeof value === "string" && !/^\\d+(?:\\.\\d+)?$/.test(value.trim()))) return undefined;
+  if (value === undefined || value === null || (typeof value === "string" && !/^\d+(?:\.\d+)?$/.test(value.trim()))) return undefined;
   const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) && Number.isInteger(parsed) && parsed >= 0 && parsed <= 180 ? parsed : undefined;
+  return Number.isFinite(parsed) && Number.isInteger(parsed) && parsed >= 0 && parsed < 250 && parsed <= 180 ? parsed : undefined;
 }
-
 function normalizeState(value: unknown): SignalPhaseState {
   const text = String(value ?? "").toLowerCase();
   if (text.includes("yellow") || text.includes("clearance") || text.includes("amber") || text.includes("황색")) {

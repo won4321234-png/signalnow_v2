@@ -69,6 +69,8 @@ export function useCurrentLocation(): UseCurrentLocationResult {
   const nearestRequestRef = useRef<AbortController | null>(null);
   const lastNearestLookupAtRef = useRef(0);
   const lastNearestLookupLocationRef = useRef<GeoCoords | null>(null);
+  const previousSpeedFixRef = useRef<{ lat: number; lng: number; timestamp: number; accuracy: number } | null>(null);
+  const smoothedSpeedMpsRef = useRef(0);
 
   const lookupNearest = useCallback((coords: GeoCoords) => {
     const now = Date.now();
@@ -129,8 +131,21 @@ export function useCurrentLocation(): UseCurrentLocationResult {
 
     const handleSuccess = (pos: GeolocationPosition) => {
       const accuracy = Number(pos.coords.accuracy);
+      const timestamp = Number.isFinite(pos.timestamp) && pos.timestamp > 0 ? pos.timestamp : Date.now();
+      const previousFix = previousSpeedFixRef.current;
+      const elapsedSeconds = previousFix ? (timestamp - previousFix.timestamp) / 1000 : 0;
+      const derivedSpeedMps = previousFix && elapsedSeconds >= 0.5 && elapsedSeconds <= 10 && accuracy <= 30 && previousFix.accuracy <= 30
+        ? distanceMeters(previousFix as GeoCoords, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy, heading: null, speedMps: 0 }) / elapsedSeconds
+        : null;
+      previousSpeedFixRef.current = { lat: pos.coords.latitude, lng: pos.coords.longitude, timestamp, accuracy };
       const rawSpeedMps = pos.coords.speed;
-      const safeSpeedMps = typeof rawSpeedMps === "number" && Number.isFinite(rawSpeedMps) && rawSpeedMps >= 0 ? rawSpeedMps : 0;
+      const gpsSpeedMps = typeof rawSpeedMps === "number" && Number.isFinite(rawSpeedMps) && rawSpeedMps >= 0 && rawSpeedMps <= 70 ? rawSpeedMps : null;
+      const validDerived = derivedSpeedMps !== null && Number.isFinite(derivedSpeedMps) && derivedSpeedMps <= 70 ? derivedSpeedMps : null;
+      const fusedSpeed = gpsSpeedMps !== null && validDerived !== null
+        ? (Math.abs(gpsSpeedMps - validDerived) <= 8 ? (gpsSpeedMps + validDerived) / 2 : validDerived)
+        : validDerived ?? gpsSpeedMps ?? smoothedSpeedMpsRef.current;
+      const safeSpeedMps = fusedSpeed * 3.6 < 3 ? 0 : smoothedSpeedMpsRef.current + 0.35 * (fusedSpeed - smoothedSpeedMpsRef.current);
+      smoothedSpeedMpsRef.current = safeSpeedMps;
       const coords: GeoCoords = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
@@ -157,6 +172,8 @@ export function useCurrentLocation(): UseCurrentLocationResult {
     stopWatching();
     lastNearestLookupAtRef.current = 0;
     lastNearestLookupLocationRef.current = null;
+    previousSpeedFixRef.current = null;
+    smoothedSpeedMpsRef.current = 0;
     watchIdRef.current = navigator.geolocation.watchPosition(handleSuccess, handleError, {
       timeout: 10_000,
       maximumAge: 5_000,
