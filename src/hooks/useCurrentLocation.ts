@@ -144,7 +144,7 @@ export function useCurrentLocation(): UseCurrentLocationResult {
       const fusedSpeed = gpsSpeedMps !== null && validDerived !== null
         ? (Math.abs(gpsSpeedMps - validDerived) <= 8 ? (gpsSpeedMps + validDerived) / 2 : validDerived)
         : validDerived ?? gpsSpeedMps ?? smoothedSpeedMpsRef.current;
-      const safeSpeedMps = fusedSpeed * 3.6 < 3 ? 0 : smoothedSpeedMpsRef.current + 0.35 * (fusedSpeed - smoothedSpeedMpsRef.current);
+      const safeSpeedMps = fusedSpeed * 3.6 < 3 ? 0 : smoothedSpeedMpsRef.current === 0 ? fusedSpeed : smoothedSpeedMpsRef.current + 0.35 * (fusedSpeed - smoothedSpeedMpsRef.current);
       smoothedSpeedMpsRef.current = safeSpeedMps;
       const coords: GeoCoords = {
         lat: pos.coords.latitude,
