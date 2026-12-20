@@ -4,6 +4,13 @@ import { DEFAULT_TRAFFIC_REGION, TRAFFIC_REGIONS, type TrafficRegionId } from "@
 
 const INTERSECTION_PAGE_ROWS = 100;
 const SIGNAL_PAGE_ROWS = 100;
+export const SIGNAL_BURST_POLL_INTERVAL_MS = 500;
+export const SIGNAL_NORMAL_POLL_INTERVAL_MS = 1000;
+export function getSignalPollingIntervalMs(remainingSeconds: number | undefined): number {
+  return typeof remainingSeconds === "number" && Number.isFinite(remainingSeconds) && remainingSeconds <= 3
+    ? SIGNAL_BURST_POLL_INTERVAL_MS
+    : SIGNAL_NORMAL_POLL_INTERVAL_MS;
+}
 const VIEWPORT_PADDING = 0.15;
 type Viewport = { south: number; west: number; north: number; east: number };
 type IntersectionLoadOptions = { loadAll?: boolean };

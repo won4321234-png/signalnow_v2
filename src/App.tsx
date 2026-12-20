@@ -4,7 +4,7 @@ import { BottomSheet } from "@/components/BottomSheet";
 import { Header } from "@/components/Header";
 import { KakaoMap } from "@/components/map/KakaoMap";
 import { SearchPanel } from "@/components/SearchPanel";
-import { configureTrafficRegion, fetchSelectedIntersectionSignals, getTrafficRegionIntersectionCount, type SignalLoadStatus, type SignalDiagnostic, loadIntersectionsForViewport } from "@/services/viewportTrafficService";
+import { configureTrafficRegion, fetchSelectedIntersectionSignals, getSignalPollingIntervalMs, getTrafficRegionIntersectionCount, type SignalLoadStatus, type SignalDiagnostic, loadIntersectionsForViewport } from "@/services/viewportTrafficService";
 import { DEFAULT_TRAFFIC_REGION, TRAFFIC_REGIONS, type TrafficRegionId } from "@/data/regions";
 import type { DataStatus, Intersection, TrafficSignal, ViewMode } from "@/types/traffic";
 import { useCurrentLocation, type GeoCoords } from "@/hooks/useCurrentLocation";
@@ -41,7 +41,7 @@ function getCountdownSignals(signals: TrafficSignal[], receivedAt: number, now: 
     const adjusted = adjustProviderRemainingSeconds(sanitizeRemainingSeconds(signal.remainingSeconds));
     if (adjusted === undefined) return { ...signal, remainingSeconds: undefined };
     const remainingSeconds = adjusted - elapsedSeconds;
-    return { ...signal, remainingSeconds: remainingSeconds > 0 ? remainingSeconds : undefined };
+    return { ...signal, remainingSeconds: Math.max(0, remainingSeconds) };
   });
 }
 
@@ -101,6 +101,8 @@ function AppInner() {
   const [accidentRiskAreas, setAccidentRiskAreas] = useState<AccidentRiskArea[]>([]);
   const [voiceGuidanceEnabled, setVoiceGuidanceEnabled] = useState(false);
   const spokenIntersectionIdsRef = useRef<Set<string>>(new Set());
+  const signalPhaseByIntersectionRef = useRef<Map<string, TrafficSignal["state"]>>(new Map());
+  const spokenAnnouncementKeysRef = useRef<Set<string>>(new Set());
   const [selectionRevision, setSelectionRevision] = useState(0);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [recentIds, setRecentIds] = useState<string[]>([]);
@@ -321,26 +323,52 @@ function AppInner() {
 
   useEffect(() => {
     if (!selectedId) return;
-    setCountdownNow(Date.now());
-    const intervalId = window.setInterval(() => {
+    let cancelled = false;
+    let timer: number | null = null;
+    const schedule = (delay: number) => {
+      if (cancelled) return;
+      timer = window.setTimeout(tick, delay);
+    };
+    const tick = () => {
+      if (cancelled) return;
       const now = Date.now();
       setCountdownNow(now);
       const refreshTargetId = selectedId;
       const receivedAt = signalReceivedAtRef.current.get(refreshTargetId);
       const sourceSignals = signalDataRef.current.get(refreshTargetId);
-      if (!receivedAt || !sourceSignals || signalRefreshInFlightRef.current) return;
+      if (!receivedAt || !sourceSignals) {
+        schedule(1000);
+        return;
+      }
       const elapsedSeconds = Math.max(0, Math.floor((now - receivedAt) / 1000));
-      const hasExpiredSignal = sourceSignals.some((signal) => signal.remainingSeconds !== undefined && Math.max(0, signal.remainingSeconds - elapsedSeconds) <= 0);
+      const primarySignals = sourceSignals.filter((signal) =>
+        signal.movement === "Straight" || signal.movement === "Left Turn"
+      );
+      const remaining = primarySignals
+        .map((signal) => {
+          const adjusted = adjustProviderRemainingSeconds(sanitizeRemainingSeconds(signal.remainingSeconds));
+          return adjusted === undefined ? undefined : Math.max(0, adjusted - elapsedSeconds);
+        })
+        .filter((value): value is number => value !== undefined);
+      const burstActive = remaining.some((seconds) => seconds <= 3);
+      const hasExpiredSignal = remaining.some((seconds) => seconds <= 0);
       const observationExpired = now - receivedAt >= 15_000;
-      if (!hasExpiredSignal && !observationExpired) return;
+      const pollingInterval = getSignalPollingIntervalMs(burstActive ? Math.min(...remaining) : undefined);
+      if ((!burstActive && !hasExpiredSignal && !observationExpired) || signalRefreshInFlightRef.current) {
+        schedule(pollingInterval);
+        return;
+      }
       const retry = signalRefreshRetryRef.current.get(refreshTargetId);
-      if (retry && now < retry.nextRetryAt) return;
+      if (retry && now < retry.nextRetryAt && !burstActive) {
+        schedule(Math.min(pollingInterval, retry.nextRetryAt - now));
+        return;
+      }
       signalRefreshInFlightRef.current = true;
-      debugLog("signal phase refresh start", { region: regionId, crsrdId: refreshTargetId, reason: "remaining-reached-zero", retryAttempt: retry?.attempt ?? 0 });
+      debugLog("signal phase refresh start", { region: regionId, crsrdId: refreshTargetId, reason: burstActive ? "burst-remaining-3-or-less" : "remaining-reached-zero", pollingInterval, retryAttempt: retry?.attempt ?? 0 });
       fetchSelectedIntersectionSignals(refreshTargetId, { forceRefresh: true })
         .then((result) => {
+          if (cancelled) return;
           const refreshSucceeded = result.status === "success" && result.signals.length > 0;
-          const previousSignals = signalDataRef.current.get(refreshTargetId);
           const previousReceivedAt = signalReceivedAtRef.current.get(refreshTargetId);
           if (refreshSucceeded) {
             const refreshedAt = Date.now();
@@ -351,23 +379,32 @@ function AppInner() {
             setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === refreshTargetId ? { ...intersection, signals: result.signals } : intersection));
           } else {
             const previousAttempt = retry?.attempt ?? 0;
-            const delay = SIGNAL_REFRESH_BACKOFF_MS[Math.min(previousAttempt, SIGNAL_REFRESH_BACKOFF_MS.length - 1)];
+            const delay = burstActive ? 500 : SIGNAL_REFRESH_BACKOFF_MS[Math.min(previousAttempt, SIGNAL_REFRESH_BACKOFF_MS.length - 1)];
             signalRefreshRetryRef.current.set(refreshTargetId, { attempt: previousAttempt + 1, nextRetryAt: Date.now() + delay });
           }
           setSignalStatus((prev) => ({ ...prev, [refreshTargetId]: result.status }));
           setDebugInfo((info) => ({ ...info, apiStatus: result.debug.apiStatus, itemCount: result.debug.itemCount, targetId: refreshTargetId, matched: result.debug.matched, extractedCount: result.signals.length, finalCount: refreshSucceeded ? result.signals.length : 0, state: result.status, reason: refreshSucceeded ? "" : result.debug.failureReason, signalDiagnostics: result.debug.signalDiagnostics, receivedAt: refreshSucceeded ? Date.now() : previousReceivedAt ?? info.receivedAt }));
         })
         .catch((error) => {
+          if (cancelled) return;
           setSignalStatus((prev) => ({ ...prev, [refreshTargetId]: "error" }));
-          const retry = signalRefreshRetryRef.current.get(refreshTargetId);
-          const previousAttempt = retry?.attempt ?? 0;
-          const delay = SIGNAL_REFRESH_BACKOFF_MS[Math.min(previousAttempt, SIGNAL_REFRESH_BACKOFF_MS.length - 1)];
+          const currentRetry = signalRefreshRetryRef.current.get(refreshTargetId);
+          const previousAttempt = currentRetry?.attempt ?? 0;
+          const delay = burstActive ? 500 : SIGNAL_REFRESH_BACKOFF_MS[Math.min(previousAttempt, SIGNAL_REFRESH_BACKOFF_MS.length - 1)];
           signalRefreshRetryRef.current.set(refreshTargetId, { attempt: previousAttempt + 1, nextRetryAt: Date.now() + delay });
-          debugLog("signal phase refresh exception; clearing expired data", { region: regionId, crsrdId: refreshTargetId, retryInMs: delay, error: error instanceof Error ? error.message : String(error) });
+          debugLog("signal phase refresh exception", { region: regionId, crsrdId: refreshTargetId, retryInMs: delay, error: error instanceof Error ? error.message : String(error) });
         })
-        .finally(() => { signalRefreshInFlightRef.current = false; });
-    }, 1000);
-    return () => window.clearInterval(intervalId);
+        .finally(() => {
+          signalRefreshInFlightRef.current = false;
+          if (!cancelled) schedule(remaining.some((seconds) => seconds <= 3) ? 500 : 1000);
+        });
+    };
+    setCountdownNow(Date.now());
+    schedule(1000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [selectedId, regionId]);
 
   useEffect(() => {
@@ -541,22 +578,61 @@ function AppInner() {
 
   useEffect(() => {
     if (!voiceGuidanceEnabled || viewMode !== "driver" || mapViewOpen || page !== "map" || document.visibilityState !== "visible") return;
-    const candidate = selectedForwardCandidate; if (!candidate || candidate.distanceMeters > 120) return;
-    const id = candidate.intersection.crsrdId; if (spokenIntersectionIdsRef.current.has(id)) return;
+    const candidate = selectedForwardCandidate;
+    if (!candidate || candidate.distanceMeters > 120) return;
+    const id = candidate.intersection.crsrdId;
     const synthesis = typeof window !== "undefined" ? window.speechSynthesis : undefined;
     if (!synthesis || typeof SpeechSynthesisUtterance === "undefined") return;
+    const receivedAt = signalReceivedAtRef.current.get(id);
+    if (receivedAt === undefined) return;
+    const signals = candidate.intersection.signals.filter((signal) =>
+      signal.direction === candidate.matchedApproachDirection &&
+      (signal.movement === "Straight" || signal.movement === "Left Turn")
+    );
+    const movements: Array<"Straight" | "Left Turn"> = ["Straight", "Left Turn"];
+    const previousPhases = signalPhaseByIntersectionRef.current;
+    const nextPhases = new Map(previousPhases);
+    const announcements: string[] = [];
+    let riskArea: AccidentRiskArea | null = null;
+    let nearestDistance = 121;
+    for (const area of accidentRiskAreas) {
+      const distance = distanceBetweenMeters(
+        { lat: candidate.intersection.mapCtptIntLat, lng: candidate.intersection.mapCtptIntLot },
+        { lat: area.lat, lng: area.lng },
+      );
+      if (distance <= 120 && distance < nearestDistance) { riskArea = area; nearestDistance = distance; }
+    }
+    for (const movement of movements) {
+      const signal = signals.find((item) => item.movement === movement);
+      if (!signal) continue;
+      const phaseKey = `${id}:${movement}`;
+      const previousState = previousPhases.get(phaseKey);
+      nextPhases.set(phaseKey, signal.state);
+      if (signal.state !== "protected-Movement-Allowed") continue;
+      const liveSignal = getCountdownSignals([signal], receivedAt, Date.now())[0];
+      const seconds = liveSignal?.remainingSeconds;
+      if (typeof seconds !== "number" || seconds <= 0) continue;
+      const transitionedFromRed = previousState === "stop-And-Remain";
+      const announcementKey = `${phaseKey}:${receivedAt}:${transitionedFromRed ? "start" : "countdown"}`;
+      if (spokenAnnouncementKeysRef.current.has(announcementKey)) continue;
+      announcements.push(transitionedFromRed
+        ? (movement === "Straight" ? "직진 출발" : "좌회전 출발")
+        : movement === "Straight" && riskArea
+          ? `사고다발 주의, 직진 ${Math.max(1, Math.ceil(seconds) - 1)}초`
+          : `${movement === "Straight" ? "직진" : "좌회전"} ${Math.max(1, Math.ceil(seconds) - 1)}초`);
+      spokenAnnouncementKeysRef.current.add(announcementKey);
+    }
+    signalPhaseByIntersectionRef.current = nextPhases;
+    if (!announcements.length) return;
     try {
-      let riskArea: AccidentRiskArea | null = null, nearestDistance = 121;
-      for (const area of accidentRiskAreas) { const distance = distanceBetweenMeters({ lat: candidate.intersection.mapCtptIntLat, lng: candidate.intersection.mapCtptIntLot }, { lat: area.lat, lng: area.lng }); if (distance <= 120 && distance < nearestDistance) { riskArea = area; nearestDistance = distance; } }
-      const straight = candidate.intersection.signals.filter((signal) => signal.direction === candidate.matchedApproachDirection && signal.movement === "Straight");
-      const receivedAt = signalReceivedAtRef.current.get(id), live = receivedAt ? getCountdownSignals(straight, receivedAt, Date.now()) : straight;
-      const seconds = live.find((signal) => typeof signal.remainingSeconds === "number" && signal.remainingSeconds > 0)?.remainingSeconds;
-      const spokenSeconds = typeof seconds === "number" ? Math.max(0, seconds - 1) : undefined;
-      const name = candidate.intersection.crsrdNm;
-      const message = riskArea?.causes.some((cause) => cause.includes("신호위반")) ? `주의, 신호위반 사고다발구역입니다. 전방 ${name}, 직진 ${typeof spokenSeconds === "number" ? Math.ceil(spokenSeconds) : "신호 확인"}초.` : `전방 ${name}, 직진 ${typeof spokenSeconds === "number" ? `${Math.ceil(spokenSeconds)}초` : "신호 확인"} 남았습니다.`;
-      const utterance = new SpeechSynthesisUtterance(message); utterance.lang = "ko-KR"; utterance.rate = 1; utterance.pitch = 1; utterance.volume = 1;
-      synthesis.cancel(); synthesis.speak(utterance); spokenIntersectionIdsRef.current.add(id);
-    } catch { /* Best-effort TTS. */ }
+      const utterance = new SpeechSynthesisUtterance(announcements[0]);
+      utterance.lang = "ko-KR";
+      utterance.rate = 1.15;
+      utterance.pitch = 1;
+      utterance.volume = 1;
+      synthesis.cancel();
+      synthesis.speak(utterance);
+    } catch { /* Best-effort short TTS. */ }
   }, [voiceGuidanceEnabled, viewMode, mapViewOpen, page, selectedForwardCandidate, accidentRiskAreas]);
   useEffect(() => {
     if (!voiceGuidanceEnabled || page !== "map" || mapViewOpen || document.visibilityState !== "visible" || !detectedRegion || status !== "success" || intersections.length !== 0 || getTrafficRegionIntersectionCount() !== 0) return;
@@ -748,7 +824,7 @@ function AppInner() {
               <button type="button" aria-pressed={viewMode === "driver"} onClick={() => changeViewMode("driver")} className={cn("min-h-11 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm font-bold", viewMode === "driver" ? "bg-card text-foreground shadow" : "text-muted-foreground")}>운전</button>
               <button type="button" aria-pressed={viewMode === "pedestrian"} onClick={() => changeViewMode("pedestrian")} className={cn("min-h-11 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm font-bold", viewMode === "pedestrian" ? "bg-card text-foreground shadow" : "text-muted-foreground")}>보행</button>
             </div>
-            <div className="flex min-w-0 shrink-0 items-center gap-1.5"><button type="button" aria-label={voiceGuidanceEnabled ? "음성 안내 끄기" : "음성 안내 켜기"} aria-pressed={voiceGuidanceEnabled} onClick={() => setVoiceGuidanceEnabled((enabled) => { if (enabled) { try { window.speechSynthesis?.cancel(); } catch { /* unsupported */ } } return !enabled; })} className={cn("grid size-11 shrink-0 place-items-center rounded-full border", voiceGuidanceEnabled ? "border-primary bg-primary text-primary-foreground" : "border-border/30 bg-card text-muted-foreground")}><span className="sr-only">스피커</span>{voiceGuidanceEnabled ? <Volume2 className="size-5"/> : <VolumeX className="size-5"/>}</button><button type="button" onClick={() => setMapViewOpen(true)} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-border/30 bg-card px-3 text-sm font-bold">지도</button></div>
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5"><button type="button" aria-label={voiceGuidanceEnabled ? "음성 안내 끄기" : "음성 안내 켜기"} aria-pressed={voiceGuidanceEnabled} onClick={() => setVoiceGuidanceEnabled((enabled) => { if (enabled) { try { window.speechSynthesis?.cancel(); } catch { /* unsupported */ } return false; } try { const synthesis = window.speechSynthesis; if (synthesis && typeof SpeechSynthesisUtterance !== "undefined") { const warmup = new SpeechSynthesisUtterance(""); warmup.lang = "ko-KR"; warmup.rate = 1.15; warmup.volume = 0; synthesis.speak(warmup); } } catch { /* Speech engine warm-up is best effort. */ } return true; })} className={cn("grid size-11 shrink-0 place-items-center rounded-full border", voiceGuidanceEnabled ? "border-primary bg-primary text-primary-foreground" : "border-border/30 bg-card text-muted-foreground")}><span className="sr-only">스피커</span>{voiceGuidanceEnabled ? <Volume2 className="size-5"/> : <VolumeX className="size-5"/>}</button><button type="button" onClick={() => setMapViewOpen(true)} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-border/30 bg-card px-3 text-sm font-bold">지도</button></div>
           </header>
           <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", simulatorEnabled ? "pb-24" : "pb-0", viewMode === "pedestrian" && "overflow-y-auto px-4 pt-4")}>
             {viewMode === "driver" ? <DriverSignalCard speedMps={activeLocation?.speedMps ?? 0} route={forwardRoute} riskArea={selectedRiskArea} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} location={activeLocation} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} locationError={locationError} locationLoading={locationLoading} onOpenMap={() => setMapViewOpen(true)} /> : <PedestrianFocusView intersections={pedestrianCandidates} riskAreas={pedestrianRiskAreas} fallbackRiskArea={selectedRiskArea} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}

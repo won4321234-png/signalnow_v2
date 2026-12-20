@@ -29,6 +29,7 @@ export interface ExpandedLiveSignalSnapshot {
 
 const DEFAULT_STALE_AFTER_MS = 15_000;
 const MAX_HOLD_AFTER_STALE_MS = 6_000;
+const ZERO_TRANSITION_HOLD_MS = 2_500;
 const PROVIDER_TRANSPORT_DELAY_SECONDS = 3;
 
 export function sanitizeRemainingSeconds(value: number | undefined): number | undefined {
@@ -68,7 +69,8 @@ export function createLiveSignalSnapshot(input: {
   const validSignal = Boolean(signal && receivedAt !== null && Number.isFinite(receivedAt));
   const endAt = adjustedSeconds !== undefined && receivedAt !== null ? receivedAt + adjustedSeconds * 1000 : null;
   const remainingExpired = endAt !== null && now >= endAt;
-  const status: LiveSignalStatus = !validSignal ? "unavailable" : (isFresh || withinHold) && !remainingExpired ? "live" : "stale";
+  const withinZeroTransitionHold = endAt !== null && remainingExpired && now < endAt + ZERO_TRANSITION_HOLD_MS;
+  const status: LiveSignalStatus = !validSignal ? "unavailable" : (isFresh || withinHold) && (!remainingExpired || withinZeroTransitionHold) ? "live" : "stale";
 
   return {
     mode: input.mode,
