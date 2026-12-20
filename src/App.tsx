@@ -4,7 +4,7 @@ import { BottomSheet } from "@/components/BottomSheet";
 import { Header } from "@/components/Header";
 import { KakaoMap } from "@/components/map/KakaoMap";
 import { SearchPanel } from "@/components/SearchPanel";
-import { configureTrafficRegion, fetchSelectedIntersectionSignals, getSignalPollingIntervalMs, getTrafficRegionIntersectionCount, type SignalLoadStatus, type SignalDiagnostic, loadIntersectionsForViewport } from "@/services/viewportTrafficService";
+import { configureTrafficRegion, fetchSelectedIntersectionSignals, getTrafficRegionIntersectionCount, type SignalLoadStatus, type SignalDiagnostic, loadIntersectionsForViewport } from "@/services/viewportTrafficService";
 import { DEFAULT_TRAFFIC_REGION, TRAFFIC_REGIONS, type TrafficRegionId } from "@/data/regions";
 import type { DataStatus, Intersection, TrafficSignal, ViewMode } from "@/types/traffic";
 import { useCurrentLocation, type GeoCoords } from "@/hooks/useCurrentLocation";
@@ -514,7 +514,11 @@ function AppInner() {
         setRoadRouteRevision((value) => value + 1);
       })
       .catch((error) => {
-        if (sequence === liveRoadRouteSequenceRef.current) debugLog("live Kakao forward route failed", { reason: error instanceof Error ? error.message : String(error) });
+        if (sequence === liveRoadRouteSequenceRef.current) {
+          liveRoadRouteRef.current = null;
+          setRoadRouteRevision((value) => value + 1);
+          debugLog("live Kakao forward route failed; using heading fallback", { reason: error instanceof Error ? error.message : String(error) });
+        }
       })
       .finally(() => { if (sequence === liveRoadRouteSequenceRef.current) liveRoadRouteRequestRef.current = false; });
   }, [simulatorEnabled, viewMode, mapViewOpen, activeLocation?.lat, activeLocation?.lng, stableHeading]);
