@@ -198,7 +198,7 @@ export function projectIntersectionsOntoRoute(
   intersections: Intersection[],
   groundTruthApproachBearings: ReadonlyMap<string, ApproachBearing[]> = new Map(),
   maxCrossTrackMeters = 20,
-  userHeading?: number | null,
+  _userHeading?: number | null,
   maxRouteDistanceMeters = 1_500,
 ): RouteIntersectionCandidate[] {
   if (route.length < 2) return [];
