@@ -53,7 +53,7 @@ export function angularDifferenceDegrees(a: number, b: number): number {
 }
 
 /** Under 5 km/h, keep the last trustworthy travel vector unchanged. */
-export function resolveStableHeading(sample: HeadingSample, previousHeading: number | null, minimumSpeedMps = 5 / 3.6): number | null {
+export function resolveStableHeading(sample: HeadingSample, previousHeading: number | null, minimumSpeedMps = 15 / 3.6): number | null {
   if (sample.speedMps >= minimumSpeedMps && sample.heading !== null && Number.isFinite(sample.heading)) return (sample.heading + 360) % 360;
   return previousHeading;
 }
@@ -96,7 +96,8 @@ export function rankForwardIntersections(
 ): IntersectionCandidate[] {
   const maxCrossTrack = options.maxCrossTrackDistanceMeters ?? 20;
   const approachTolerance = options.approachMatchDegrees ?? 25;
-  const maxDistance = options.releaseDistanceMeters ?? 900;
+  const maxDistance = options.releaseDistanceMeters ?? 1_000;
+  const forwardCone = options.forwardConeDegrees ?? 25;
 
   // A stopped first fix has no travel vector: expose only the nearest nearby candidate temporarily.
   if (heading === null || !Number.isFinite(heading)) {
@@ -132,7 +133,7 @@ export function rankForwardIntersections(
     const alongTrackDistanceMeters = distanceMeters * Math.cos(deltaRadians);
     const crossTrackDistanceMeters = Math.abs(distanceMeters * Math.sin(deltaRadians));
     // Do not admit a junction already behind the vehicle into the forward route.
-    if (alongTrackDistanceMeters < 0 || crossTrackDistanceMeters > maxCrossTrack) return [];
+    if (alongTrackDistanceMeters < 0 || crossTrackDistanceMeters > maxCrossTrack || angularDifferenceDegrees(heading, bearingDegrees) > forwardCone) return [];
     const matched = matchApproach(intersection, heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], approachTolerance);
     // Route discovery is geometry-first: missing signal/approach matches never hide a junction on the road.
     return [{
@@ -196,8 +197,9 @@ export function projectIntersectionsOntoRoute(
   user: GeoPoint,
   intersections: Intersection[],
   groundTruthApproachBearings: ReadonlyMap<string, ApproachBearing[]> = new Map(),
-  maxCrossTrackMeters = 15,
+  maxCrossTrackMeters = 20,
   userHeading?: number | null,
+  maxRouteDistanceMeters = 1_500,
 ): RouteIntersectionCandidate[] {
   if (route.length < 2) return [];
   const segments: Array<{ a: GeoPoint; b: GeoPoint; length: number; start: number; heading: number }> = [];
@@ -235,7 +237,7 @@ export function projectIntersectionsOntoRoute(
     let best: { crossTrack: number; routeDistance: number; heading: number } | null = null;
     for (const segment of segments) {
       const referenceHeading = userHeading !== null && userHeading !== undefined ? userHeading : routeHeadingAtUser;
-      if (referenceHeading !== null && referenceHeading !== undefined && angularDifferenceDegrees(referenceHeading, segment.heading) > 25) continue;
+      if (referenceHeading !== null && referenceHeading !== undefined && angularDifferenceDegrees(referenceHeading, segment.heading) > 30) continue;
       const meanLat = radians((segment.a.lat + segment.b.lat + target.lat) / 3);
       const mx = 111_320 * Math.max(0.01, Math.cos(meanLat)), my = 111_320;
       const bx = (segment.b.lng - segment.a.lng) * mx, by = (segment.b.lat - segment.a.lat) * my;
@@ -246,9 +248,9 @@ export function projectIntersectionsOntoRoute(
       const crossTrack = Math.hypot(px - t * bx, py - t * by);
       if (!best || crossTrack < best.crossTrack) best = { crossTrack, routeDistance: segment.start + t * segment.length, heading: segment.heading };
     }
-    if (!best || best.crossTrack > Math.min(15, maxCrossTrackMeters) || best.routeDistance < userRouteProgress - 10) continue;
+    if (!best || best.crossTrack > maxCrossTrackMeters || best.routeDistance < userRouteProgress - 10 || best.routeDistance - userRouteProgress > maxRouteDistanceMeters) continue;
     const referenceHeading = userHeading !== null && userHeading !== undefined ? userHeading : routeHeadingAtUser;
-    if (referenceHeading !== null && referenceHeading !== undefined && angularDifferenceDegrees(referenceHeading, best.heading) > 25) continue;
+    if (referenceHeading !== null && referenceHeading !== undefined && angularDifferenceDegrees(referenceHeading, best.heading) > 30) continue;
     const matched = matchApproach(intersection, best.heading, groundTruthApproachBearings.get(intersection.crsrdId) ?? [], 25);
     const distanceMeters = distanceBetweenMeters(user, target);
     candidates.push({

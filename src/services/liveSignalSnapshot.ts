@@ -41,6 +41,32 @@ export function adjustProviderRemainingSeconds(value: number | undefined): numbe
   return safe === undefined ? undefined : safe >= 4 ? Math.max(0, safe - PROVIDER_TRANSPORT_DELAY_SECONDS) : safe;
 }
 
+/** Keep the active countdown's original end timestamp when a same-phase packet differs by at most 2 seconds. */
+export function shouldPreserveSignalCountdown(
+  previous: TrafficSignal[],
+  incoming: TrafficSignal[],
+  previousReceivedAt: number | undefined,
+  incomingReceivedAt: number,
+): boolean {
+  if (previousReceivedAt === undefined || !Number.isFinite(previousReceivedAt) || !Number.isFinite(incomingReceivedAt)) return false;
+  const key = (signal: TrafficSignal) => `${signal.direction}:${signal.movement}`;
+  const oldSignals = previous.filter((signal) => signal.movement === "Straight" || signal.movement === "Left Turn");
+  const newSignals = incoming.filter((signal) => signal.movement === "Straight" || signal.movement === "Left Turn");
+  if (oldSignals.length === 0 || oldSignals.length !== newSignals.length) return false;
+  const oldByKey = new Map(oldSignals.map((signal) => [key(signal), signal]));
+  for (const next of newSignals) {
+    const old = oldByKey.get(key(next));
+    if (!old || old.state !== next.state) return false;
+    const oldSeconds = adjustProviderRemainingSeconds(sanitizeRemainingSeconds(old.remainingSeconds));
+    const newSeconds = adjustProviderRemainingSeconds(sanitizeRemainingSeconds(next.remainingSeconds));
+    if (oldSeconds === undefined || newSeconds === undefined) return false;
+    const oldEnd = previousReceivedAt + oldSeconds * 1000;
+    const newEnd = incomingReceivedAt + newSeconds * 1000;
+    if (Math.abs(newEnd - oldEnd) > 2000) return false;
+  }
+  return true;
+}
+
 function phaseColor(state: TrafficSignal["state"]): SignalPhaseColor {
   if (state === "protected-Movement-Allowed") return "green";
   if (state === "protected-clearance") return "yellow";

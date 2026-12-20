@@ -10,7 +10,7 @@ import type { DataStatus, Intersection, TrafficSignal, ViewMode } from "@/types/
 import { useCurrentLocation, type GeoCoords } from "@/hooks/useCurrentLocation";
 import type { ManualIntersectionLayout } from "@/types/intersectionLayout";
 import { bearingBetweenDegrees, distanceBetweenMeters, distanceToPolylineMeters, rankForwardIntersections, projectIntersectionsOntoRoute, resolveStableHeading, selectIntersectionWithHysteresis, type IntersectionCandidate, type SelectionMemory } from "@/services/automaticIntersectionSelection";
-import { adjustProviderRemainingSeconds, sanitizeRemainingSeconds, createLiveSignalSnapshot, toCompactLiveSignalSnapshot } from "@/services/liveSignalSnapshot";
+import { adjustProviderRemainingSeconds, sanitizeRemainingSeconds, createLiveSignalSnapshot, toCompactLiveSignalSnapshot, shouldPreserveSignalCountdown } from "@/services/liveSignalSnapshot";
 import { cn } from "@/lib/utils";
 import { Footprints, Volume2, VolumeX } from "lucide-react";
 import type { DriveScenarioId, DriveSimulationRoute, DriveSimulationState, DriveSimulationSample, DriveRoutePoint } from "@/services/driveSimulator";
@@ -112,6 +112,8 @@ function AppInner() {
   const [signalStatus, setSignalStatus] = useState<Record<string, SignalLoadStatus>>({});
   const changeViewMode = useCallback((mode: ViewMode) => { window.localStorage.setItem("signalnow-view-mode", mode); setViewMode(mode); }, []);
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
+  const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
+  const titleTapRef = useRef<{ count: number; startedAt: number }>({ count: 0, startedAt: 0 });
   const [debugInfo, setDebugInfo] = useState<DebugInfo>({ apiStatus: "-", itemCount: 0, targetId: "-", matched: false, extractedCount: 0, finalCount: 0, state: "idle", reason: "", signalDiagnostics: [], receivedAt: null });
   const viewportRequestRef = useRef(0);
   const signalRequestRef = useRef(0);
@@ -321,32 +323,21 @@ function AppInner() {
   const resetSimulator=useCallback(()=>{if(!simModule||!simRoute)return;const state=simModule.createDriveSimulation(simRoute);simStateRef.current=state;setSimSample(simModule.sampleDriveSimulation(simRoute,state,simNoiseEnabled));setSimPlaying(false);selectionMemoryRef.current={lockedIntersectionId:null};},[simModule,simRoute,simNoiseEnabled]);
   const seekSimulator=useCallback((progress:number)=>{if(!simModule||!simRoute||!simStateRef.current)return;const tick=simModule.seekDriveSimulation(simRoute,simStateRef.current,progress,simNoiseEnabled);simStateRef.current=tick.state;setSimSample(tick.sample);},[simModule,simRoute,simNoiseEnabled]);
 
+  // One fixed 1-second master clock drives every displayed countdown.
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
-    let timer: number | null = null;
-    const schedule = (delay: number) => {
-      if (cancelled) return;
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(tick, delay);
-    };
     const tick = () => {
       if (cancelled) return;
-      timer = null;
       const now = Date.now();
       setCountdownNow(now);
       const refreshTargetId = selectedId;
       const receivedAt = signalReceivedAtRef.current.get(refreshTargetId);
       const sourceSignals = signalDataRef.current.get(refreshTargetId);
-      if (!receivedAt || !sourceSignals) {
-        schedule(1000);
-        return;
-      }
+      if (receivedAt === undefined || !sourceSignals || signalRefreshInFlightRef.current) return;
       const elapsedSeconds = Math.max(0, Math.floor((now - receivedAt) / 1000));
-      const primarySignals = sourceSignals.filter((signal) =>
-        signal.movement === "Straight" || signal.movement === "Left Turn"
-      );
-      const remaining = primarySignals
+      const remaining = sourceSignals
+        .filter((signal) => signal.movement === "Straight" || signal.movement === "Left Turn")
         .map((signal) => {
           const adjusted = adjustProviderRemainingSeconds(sanitizeRemainingSeconds(signal.remainingSeconds));
           return adjusted === undefined ? undefined : Math.max(0, adjusted - elapsedSeconds);
@@ -355,18 +346,11 @@ function AppInner() {
       const burstActive = remaining.some((seconds) => seconds <= 3);
       const hasExpiredSignal = remaining.some((seconds) => seconds <= 0);
       const observationExpired = now - receivedAt >= 15_000;
-      const pollingInterval = getSignalPollingIntervalMs(burstActive ? Math.min(...remaining) : undefined);
-      if ((!burstActive && !hasExpiredSignal && !observationExpired) || signalRefreshInFlightRef.current) {
-        schedule(pollingInterval);
-        return;
-      }
+      if ((!burstActive && !hasExpiredSignal && !observationExpired)) return;
       const retry = signalRefreshRetryRef.current.get(refreshTargetId);
-      if (retry && now < retry.nextRetryAt && !burstActive) {
-        schedule(Math.min(pollingInterval, retry.nextRetryAt - now));
-        return;
-      }
+      if (retry && now < retry.nextRetryAt && !burstActive) return;
       signalRefreshInFlightRef.current = true;
-      debugLog("signal phase refresh start", { region: regionId, crsrdId: refreshTargetId, reason: burstActive ? "burst-remaining-3-or-less" : "remaining-reached-zero", pollingInterval, retryAttempt: retry?.attempt ?? 0 });
+      debugLog("signal phase refresh start", { region: regionId, crsrdId: refreshTargetId, reason: burstActive ? "burst-remaining-3-or-less" : "remaining-reached-zero", pollingInterval: 1000, retryAttempt: retry?.attempt ?? 0 });
       fetchSelectedIntersectionSignals(refreshTargetId, { forceRefresh: true })
         .then((result) => {
           if (cancelled) return;
@@ -374,11 +358,14 @@ function AppInner() {
           const previousReceivedAt = signalReceivedAtRef.current.get(refreshTargetId);
           if (refreshSucceeded) {
             const refreshedAt = Date.now();
-            signalDataRef.current.set(refreshTargetId, result.signals);
-            signalReceivedAtRef.current.set(refreshTargetId, refreshedAt);
+            const previousSignals = signalDataRef.current.get(refreshTargetId) ?? [];
+            const preserveClock = shouldPreserveSignalCountdown(previousSignals, result.signals, previousReceivedAt, refreshedAt);
+            const acceptedSignals = preserveClock ? previousSignals : result.signals;
+            if (!preserveClock) signalReceivedAtRef.current.set(refreshTargetId, refreshedAt);
+            signalDataRef.current.set(refreshTargetId, acceptedSignals);
             signalRefreshRetryRef.current.delete(refreshTargetId);
-            setCountdownNow(refreshedAt);
-            setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === refreshTargetId ? { ...intersection, signals: result.signals } : intersection));
+            setCountdownNow(Date.now());
+            setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === refreshTargetId ? { ...intersection, signals: acceptedSignals } : intersection));
           } else {
             const previousAttempt = retry?.attempt ?? 0;
             const delay = burstActive ? 500 : SIGNAL_REFRESH_BACKOFF_MS[Math.min(previousAttempt, SIGNAL_REFRESH_BACKOFF_MS.length - 1)];
@@ -396,17 +383,10 @@ function AppInner() {
           signalRefreshRetryRef.current.set(refreshTargetId, { attempt: previousAttempt + 1, nextRetryAt: Date.now() + delay });
           debugLog("signal phase refresh exception", { region: regionId, crsrdId: refreshTargetId, retryInMs: delay, error: error instanceof Error ? error.message : String(error) });
         })
-        .finally(() => {
-          signalRefreshInFlightRef.current = false;
-          if (!cancelled) schedule(remaining.some((seconds) => seconds <= 3) ? 500 : 1000);
-        });
+        .finally(() => { signalRefreshInFlightRef.current = false; });
     };
-    setCountdownNow(Date.now());
-    schedule(1000);
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-    };
+    const timer = window.setInterval(tick, 1000);
+    return () => { cancelled = true; window.clearInterval(timer); };
   }, [selectedId, regionId]);
 
   useEffect(() => {
@@ -430,11 +410,15 @@ function AppInner() {
         if (requestId !== signalRequestRef.current) return;
         const receivedAt = Date.now();
         if (result.status === "success" && result.signals.length > 0) {
-          signalDataRef.current.set(selectedId, result.signals);
-          signalReceivedAtRef.current.set(selectedId, receivedAt);
-          setCountdownNow(receivedAt);
+          const previousSignals = signalDataRef.current.get(selectedId) ?? [];
+          const previousReceivedAt = signalReceivedAtRef.current.get(selectedId);
+          const preserveClock = shouldPreserveSignalCountdown(previousSignals, result.signals, previousReceivedAt, receivedAt);
+          const acceptedSignals = preserveClock ? previousSignals : result.signals;
+          if (!preserveClock) signalReceivedAtRef.current.set(selectedId, receivedAt);
+          signalDataRef.current.set(selectedId, acceptedSignals);
+          setCountdownNow(Date.now());
           signalRefreshRetryRef.current.delete(selectedId);
-          setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === selectedId ? { ...intersection, signals: result.signals } : intersection));
+          setIntersections((prev) => prev.map((intersection) => intersection.crsrdId === selectedId ? { ...intersection, signals: acceptedSignals } : intersection));
         }
         setSignalStatus((prev) => ({ ...prev, [selectedId]: result.status }));
       })
@@ -467,7 +451,7 @@ function AppInner() {
       lng: activeLocation.lng,
       heading: activeLocation.heading ?? movementBearing,
       speedMps: activeLocation.speedMps,
-    }, lastValidHeadingRef.current, 5 / 3.6);
+    }, lastValidHeadingRef.current, 15 / 3.6);
     lastHeadingPositionRef.current = { lat: activeLocation.lat, lng: activeLocation.lng };
     if (heading !== null) lastValidHeadingRef.current = heading;
     return heading;
@@ -485,12 +469,10 @@ function AppInner() {
     }
     return result;
   }, [intersections, groundTruthLayouts]);
-  const routeEligibleIntersections = useMemo(() => intersections.filter((intersection) => {
-    const groundTruth = groundTruthLayouts[intersection.crsrdId] ?? intersection.groundTruth;
-    return groundTruth?.routeExcluded !== true;
-  }), [intersections, groundTruthLayouts]);
+  // Every known junction participates in route ordering; signal availability and optional calibration exclusions never remove a real road junction.
+  const routeEligibleIntersections = intersections;
   const forwardDiscoveryCandidates = useMemo(() => activeLocation
-    ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, routeEligibleIntersections, groundTruthBearings, { includeUnmatchedApproaches: true })
+    ? rankForwardIntersections({ lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, routeEligibleIntersections, groundTruthBearings, { includeUnmatchedApproaches: true, forwardConeDegrees: 25, releaseDistanceMeters: 1_000, maxCrossTrackDistanceMeters: 20 })
     : [], [activeLocation, stableHeading, routeEligibleIntersections, groundTruthBearings]);
 
   // Live driving: ask Kakao for the actual road path to a point 1.5 km along the
@@ -541,12 +523,11 @@ function AppInner() {
     if (!activeLocation) return [];
     const route = simulatorEnabled ? simRoute?.points ?? [] : liveRoadRouteRef.current?.points ?? [];
     if (route.length >= 2) return projectIntersectionsOntoRoute(
-      route, { lat: activeLocation.lat, lng: activeLocation.lng }, routeEligibleIntersections, groundTruthBearings, 15, stableHeading,
+      route, { lat: activeLocation.lat, lng: activeLocation.lng }, routeEligibleIntersections, groundTruthBearings, 20, stableHeading, 1_500,
     );
-    if (simulatorEnabled) return rankForwardIntersections(
-      { lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, routeEligibleIntersections, groundTruthBearings, { includeUnmatchedApproaches: true },
+    return rankForwardIntersections(
+      { lat: activeLocation.lat, lng: activeLocation.lng }, stableHeading, routeEligibleIntersections, groundTruthBearings, { includeUnmatchedApproaches: true, forwardConeDegrees: 25, releaseDistanceMeters: 1_000, maxCrossTrackDistanceMeters: 20 },
     );
-    return [];
   }, [simulatorEnabled, simRoute, activeLocation, stableHeading, routeEligibleIntersections, groundTruthBearings, roadRouteRevision]);
   const pedestrianCandidates = useMemo(() => activeLocation ? [...intersections]
     .map((intersection) => ({ intersection, distanceMeters: distanceBetweenMeters({ lat: activeLocation.lat, lng: activeLocation.lng }, { lat: intersection.mapCtptIntLat, lng: intersection.mapCtptIntLot }) }))
@@ -784,7 +765,7 @@ function AppInner() {
     return () => window.clearInterval(timer);
   }, [viewMode, mapViewOpen]);
   useEffect(() => {
-    if (page !== "map" || mapViewOpen || !("wakeLock" in navigator)) return;
+    if (page !== "map" || mapViewOpen || viewMode !== "driver" || !("wakeLock" in navigator)) return;
     const wakeLockApi = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void>; addEventListener: (type: "release", listener: () => void) => void }> } }).wakeLock;
     if (!wakeLockApi) return;
     let disposed = false;
@@ -816,6 +797,13 @@ function AppInner() {
   const panelStatus: DataStatus = status === "loading" ? "loading" : status === "error" ? "error" : "success";
   const selectedSignalStatus = selectedId ? signalStatus[selectedId] : undefined;
   const debug = debugEnabled();
+  const diagnosticText = `GPS ${activeLocation?.accuracy !== undefined && Number.isFinite(activeLocation.accuracy) ? `${Math.round(activeLocation.accuracy)}m` : "-"} | 각도 ${stableHeading === null ? "-" : `${Math.round(stableHeading)}°`} | 경로 ${liveRoadRouteRef.current?.points.length ? "MATCH" : "BEARING FALLBACK"} | API ${debugInfo.apiStatus}`;
+  const handleDiagnosticTitleTap = useCallback(() => {
+    const now = Date.now();
+    if (now - titleTapRef.current.startedAt > 1200) titleTapRef.current = { count: 0, startedAt: now };
+    titleTapRef.current.count += 1;
+    if (titleTapRef.current.count >= 3) { titleTapRef.current = { count: 0, startedAt: 0 }; setDiagnosticsVisible((visible) => !visible); }
+  }, []);
 
   return (
     <div className="flex h-[100dvh] min-h-0 flex-col justify-between overflow-hidden bg-background pb-[max(14px,env(safe-area-inset-bottom))]">
@@ -829,7 +817,7 @@ function AppInner() {
             <div className="flex min-w-0 shrink-0 items-center gap-1.5"><button type="button" aria-label={voiceGuidanceEnabled ? "음성 안내 끄기" : "음성 안내 켜기"} aria-pressed={voiceGuidanceEnabled} onClick={() => setVoiceGuidanceEnabled((enabled) => { if (enabled) { try { window.speechSynthesis?.cancel(); } catch { /* unsupported */ } return false; } try { const synthesis = window.speechSynthesis; if (synthesis && typeof SpeechSynthesisUtterance !== "undefined") { const warmup = new SpeechSynthesisUtterance(""); warmup.lang = "ko-KR"; warmup.rate = 1.15; warmup.volume = 0; synthesis.speak(warmup); } } catch { /* Speech engine warm-up is best effort. */ } return true; })} className={cn("grid size-11 shrink-0 place-items-center rounded-full border", voiceGuidanceEnabled ? "border-primary bg-primary text-primary-foreground" : "border-border/30 bg-card text-muted-foreground")}><span className="sr-only">스피커</span>{voiceGuidanceEnabled ? <Volume2 className="size-5"/> : <VolumeX className="size-5"/>}</button><button type="button" onClick={() => setMapViewOpen(true)} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-border/30 bg-card px-3 text-sm font-bold">지도</button></div>
           </header>
           <main className={cn("absolute inset-x-0 bottom-0 top-14 flex min-h-0 flex-col items-stretch justify-start overflow-hidden px-3 pt-2", simulatorEnabled ? "pb-24" : "pb-0", viewMode === "pedestrian" && "overflow-y-auto px-4 pt-4")}>
-            {viewMode === "driver" ? <DriverSignalCard speedMps={activeLocation?.speedMps ?? 0} route={forwardRoute} riskArea={selectedRiskArea} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} location={activeLocation} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} locationError={locationError} locationLoading={locationLoading} onOpenMap={() => setMapViewOpen(true)} /> : <PedestrianFocusView intersections={pedestrianCandidates} riskAreas={pedestrianRiskAreas} fallbackRiskArea={selectedRiskArea} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
+            {viewMode === "driver" ? <DriverSignalCard speedMps={activeLocation?.speedMps ?? 0} route={forwardRoute} riskArea={selectedRiskArea} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} now={countdownNow} onAdvanceNext={() => handleAdvanceToNextIntersection(forwardRoute[1])} location={activeLocation} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} locationError={locationError} locationLoading={locationLoading} onOpenMap={() => setMapViewOpen(true)} diagnosticsVisible={diagnosticsVisible} diagnosticText={diagnosticText} onTitleTap={handleDiagnosticTitleTap} /> : <PedestrianFocusView intersections={pedestrianCandidates} riskAreas={pedestrianRiskAreas} fallbackRiskArea={selectedRiskArea} regionName={detectedRegion?.fullName ?? region.name} regionHasNoSignals={status === "success" && intersections.length === 0 && getTrafficRegionIntersectionCount() === 0} now={countdownNow} receivedAtFor={(id) => signalReceivedAtRef.current.get(id) ?? null} />}
             <div className="shrink-0 border-t border-border/10 bg-background/75 px-2 py-1.5 backdrop-blur"><LegalLinks /></div>
           </main>
         </> : <div className="relative h-full w-full [--signal-header-height:3.5rem] [--signal-desktop-sheet-width:min(360px,32vw)]">
@@ -862,7 +850,7 @@ function formatRouteDistance(distanceMeters: number): string {
   return `${Math.max(0, Math.round(distanceMeters / step) * step)}m`;
 }
 
-function DriverSignalCard({speedMps,route,riskArea,receivedAtFor,now,onAdvanceNext,location,regionName,regionHasNoSignals,locationError,locationLoading,onOpenMap}:{speedMps:number;route:IntersectionCandidate[];riskArea:AccidentRiskArea|null;receivedAtFor:(id:string)=>number|null;now:number;onAdvanceNext:()=>void;location:GeoCoords|null;regionName:string;regionHasNoSignals:boolean;locationError:string|null;locationLoading:boolean;onOpenMap:()=>void}){
+function DriverSignalCard({speedMps,route,riskArea,receivedAtFor,now,onAdvanceNext,location,regionName,regionHasNoSignals,locationError,locationLoading,onOpenMap,diagnosticsVisible,diagnosticText,onTitleTap}:{speedMps:number;route:IntersectionCandidate[];riskArea:AccidentRiskArea|null;receivedAtFor:(id:string)=>number|null;now:number;onAdvanceNext:()=>void;location:GeoCoords|null;regionName:string;regionHasNoSignals:boolean;locationError:string|null;locationLoading:boolean;onOpenMap:()=>void;diagnosticsVisible:boolean;diagnosticText:string;onTitleTap:()=>void}){
  const safeSpeedMps=Number.isFinite(speedMps)&&speedMps>=0?speedMps:0,currentSpeedKmh=Math.round(safeSpeedMps*3.6),current=route[0]??null,nextCandidate=route[1]??null,nextIntersection=nextCandidate?.intersection??null,intersection=current?.intersection??null,approachDirection=current?.matchedApproachDirection??null;
  const signals=intersection&&approachDirection!==null?intersection.signals.filter(s=>s.direction===approachDirection&&(s.movement==="Straight"||s.movement==="Left Turn")):[];
  const straightRaw=signals.find(s=>s.movement==="Straight")??null,leftRaw=signals.find(s=>s.movement==="Left Turn")??null,straight=straightRaw?{...straightRaw,remainingSeconds:sanitizeRemainingSeconds(straightRaw.remainingSeconds)}:null,left=leftRaw?{...leftRaw,remainingSeconds:sanitizeRemainingSeconds(leftRaw.remainingSeconds)}:null,intersectionName=intersection?.crsrdNm??null,receivedAt=intersection?receivedAtFor(intersection.crsrdId):null;
@@ -872,12 +860,12 @@ function DriverSignalCard({speedMps,route,riskArea,receivedAtFor,now,onAdvanceNe
  const gps=location,gpsHealthy=Boolean(gps&&Number.isFinite(gps.accuracy)&&gps.accuracy<=150),gpsLabel=gpsHealthy?"위치 정보 연결됨":locationError==="permission_denied"?"위치 권한 필요":locationLoading?"위치 신호 연결 중":"위치 신호 연결 대기";
  return <section aria-label="전방 교차로 탐색" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-1 flex-col justify-between gap-3 py-3">
  <div title={regionHasNoSignals ? "신호 데이터 미연동 지역" : "실시간 탐색 중"} className="flex w-full shrink-0 items-center justify-center gap-2 px-1 py-1 text-center text-xs font-bold text-slate-500"><span className="size-1.5 shrink-0 rounded-full bg-emerald-500"/><span className="min-w-0 truncate">{regionName} · 실시간 탐색 중</span></div>
- <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-2 text-center"><div className="mb-2 flex items-baseline justify-center gap-2"><span className="text-[72px] font-black leading-none tabular-nums tracking-[-0.06em] text-foreground">{currentSpeedKmh}</span><span className="text-base font-bold text-muted-foreground">km/h</span></div>{riskArea&&<div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-700 dark:text-amber-300">{riskArea.causes.some(c=>c.includes("신호위반"))?"⚠️ 신호위반 사고다발 · 감속 주의":"⚠️ 사고다발구역 · 전방 주의"}</div>}<div className="relative mb-3 aspect-[2.15/1] w-full max-w-[300px] shrink-0 overflow-hidden rounded-[20px] bg-card shadow-sm" role="img" aria-label="전방 주행 차선 스캔 그래픽"><svg viewBox="0 0 340 220" className="h-full w-full text-primary" fill="none" aria-hidden="true"><g className="text-muted-foreground" stroke="currentColor" strokeWidth="2" opacity=".5"><path d="M18 220 L143 70 M322 220 L197 70 M170 220 L170 70" strokeDasharray="8 12"/><path d="M65 220 L151 70 M275 220 L189 70"/></g><g stroke="currentColor" strokeWidth="1.5" opacity=".4"><path d="M42 185 H298 M72 150 H268 M105 116 H235"/></g><path d="M170 205 L170 78" stroke="currentColor" strokeWidth="3" strokeDasharray="14 18" opacity=".65"><animate attributeName="stroke-dashoffset" values="0;-64" dur="1.8s" repeatCount="indefinite"/></path><g stroke="currentColor" fill="none"><ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" repeatCount="indefinite"/></ellipse><ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" begin="1.2s" repeatCount="indefinite"/></ellipse><path d="M154 83 L170 65 L186 83 M170 65 V104" strokeWidth="2.5" strokeLinecap="round"/></g></svg></div><h1 className="text-xl font-black tracking-tight sm:text-2xl">주행을 시작하면 앞 신호가 자동으로 표시됩니다</h1><p className="mt-2 max-w-sm text-sm font-medium leading-relaxed text-muted-foreground">실제 위치와 진행 방향을 바탕으로 전방 교차로를 자동 선택합니다</p><div className="mt-4 inline-flex min-h-10 max-w-full items-center gap-2 rounded-full bg-card px-4 py-2 shadow-sm"><span className={cn("relative size-2.5 shrink-0 rounded-full",gpsHealthy?"bg-emerald-500":"bg-slate-400")}>{gpsHealthy&&<span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/70"/>}</span><span className="truncate text-xs font-bold text-foreground">{gpsLabel}</span></div></div>
+ <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-2 text-center"><div className="mb-2 flex items-baseline justify-center gap-2"><span className="text-[72px] font-black leading-none tabular-nums tracking-[-0.06em] text-foreground">{currentSpeedKmh}</span><span className="text-base font-bold text-muted-foreground">km/h</span></div>{riskArea&&<div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-700 dark:text-amber-300">{riskArea.causes.some(c=>c.includes("신호위반"))?"⚠️ 신호위반 사고다발 · 감속 주의":"⚠️ 사고다발구역 · 전방 주의"}</div>}<div className="relative mb-3 aspect-[2.15/1] w-full max-w-[300px] shrink-0 overflow-hidden rounded-[20px] bg-card shadow-sm" role="img" aria-label="전방 주행 차선 스캔 그래픽"><svg viewBox="0 0 340 220" className="h-full w-full text-primary" fill="none" aria-hidden="true"><g className="text-muted-foreground" stroke="currentColor" strokeWidth="2" opacity=".5"><path d="M18 220 L143 70 M322 220 L197 70 M170 220 L170 70" strokeDasharray="8 12"/><path d="M65 220 L151 70 M275 220 L189 70"/></g><g stroke="currentColor" strokeWidth="1.5" opacity=".4"><path d="M42 185 H298 M72 150 H268 M105 116 H235"/></g><path d="M170 205 L170 78" stroke="currentColor" strokeWidth="3" strokeDasharray="14 18" opacity=".65"><animate attributeName="stroke-dashoffset" values="0;-64" dur="1.8s" repeatCount="indefinite"/></path><g stroke="currentColor" fill="none"><ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" repeatCount="indefinite"/></ellipse><ellipse cx="170" cy="185" rx="22" ry="4" strokeWidth="1.5"><animate attributeName="rx" values="22;115" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="ry" values="4;18" dur="2.4s" begin="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values=".65;.04" dur="2.4s" begin="1.2s" repeatCount="indefinite"/></ellipse><path d="M154 83 L170 65 L186 83 M170 65 V104" strokeWidth="2.5" strokeLinecap="round"/></g></svg></div><h1 onClick={onTitleTap} className="cursor-pointer text-xl font-black tracking-tight sm:text-2xl">주행을 시작하면 앞 신호가 자동으로 표시됩니다</h1>{diagnosticsVisible&&<div className="w-full truncate rounded-md bg-slate-900 px-2 py-1 text-[9px] font-semibold tracking-tight text-slate-100">{diagnosticText}</div>}<p className="mt-2 max-w-sm text-sm font-medium leading-relaxed text-muted-foreground">실제 위치와 진행 방향을 바탕으로 전방 교차로를 자동 선택합니다</p><div className="mt-4 inline-flex min-h-10 max-w-full items-center gap-2 rounded-full bg-card px-4 py-2 shadow-sm"><span className={cn("relative size-2.5 shrink-0 rounded-full",gpsHealthy?"bg-emerald-500":"bg-slate-400")}>{gpsHealthy&&<span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/70"/>}</span><span className="truncate text-xs font-bold text-foreground">{gpsLabel}</span></div></div>
  <div className="shrink-0 space-y-2"><button type="button" onClick={onOpenMap} className="flex h-[50px] w-full shrink-0 items-center justify-center rounded-[16px] bg-slate-900 px-4 text-sm font-extrabold text-white dark:bg-white dark:text-slate-950">지도에서 교차로 직접 선택</button><p className="text-center text-[11px] font-semibold text-muted-foreground">실제 신호 우선 · 주행 중 조작 금지</p></div></section>;
  }
  const tile=(label:string,item:ReturnType<typeof createLiveSignalSnapshot>,movement:"Straight"|"Left Turn")=>{const live=toCompactLiveSignalSnapshot(item),seconds=live.endAt===null?null:Math.max(0,Math.ceil((live.endAt-now)/1000)),status=item.status==="live"?"live":item.status==="stale"?"stale":"unavailable",phase=status==="live"?live.phaseColor:null,tone=phase==="green"?"bg-[#10B981] dark:bg-[#059669] text-white":phase==="red"?"bg-[#EF4444] dark:bg-[#DC2626] text-white":phase==="yellow"?"bg-[#F59E0B] text-slate-950":"bg-white dark:bg-[#151821] text-slate-300 dark:text-slate-600";return <article className={cn("flex min-h-[140px] max-h-[195px] min-w-0 flex-1 flex-col rounded-[24px] p-3 sm:p-4",tone)}><div className="flex shrink-0 items-center justify-between gap-2"><div className="flex items-center gap-2"><svg viewBox="0 0 32 32" className="size-8 shrink-0" fill="none" aria-hidden="true"><path d={movement==="Straight"?"M16 27V5m0 0L7.5 13.5M16 5l8.5 8.5":"M16 27V16a9 9 0 0 0-9-9H3m0 0 7-7m-7 7 7 7"} stroke="currentColor" strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round"/></svg><span className={cn("text-[15px] font-bold",status!=="live"&&"text-slate-400 dark:text-slate-500")}>{label}</span></div>{status!=="live"&&<span className="size-2 rounded-full bg-current opacity-35"/>}</div><div className="flex min-h-0 flex-1 items-center justify-center gap-1 tabular-nums"><span className={cn("text-[clamp(48px,14vw,68px)] font-black leading-none tracking-[-0.04em]",status!=="live"&&"text-slate-400 dark:text-slate-500")}>{status==="live"&&seconds!==null?seconds:"—"}</span>{status==="live"&&seconds!==null&&<span className="ml-1 text-[20px] font-bold opacity-90">초</span>}</div></article>;};
  const routeSignalSummary=(candidate:IntersectionCandidate)=>{const item=candidate.intersection,at=receivedAtFor(item.crsrdId),approach=item.signals.filter(s=>s.direction===candidate.matchedApproachDirection&&(s.movement==="Straight"||s.movement==="Left Turn"));const summary=(movement:"Straight"|"Left Turn")=>{const signal=approach.find(s=>s.movement===movement)??null,snapshot=createLiveSignalSnapshot({mode:"driver",intersectionName:item.crsrdNm,signal,receivedAt:at,now}),seconds=snapshot.endAt===null?null:Math.max(0,Math.ceil((snapshot.endAt-now)/1000)),live=snapshot.status==="live"&&seconds!==null,phase=live?snapshot.phaseColor:null,dot=phase==="green"?"bg-emerald-500":phase==="red"?"bg-rose-500":phase==="yellow"?"bg-amber-500":"bg-muted-foreground/40";return <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-bold tabular-nums text-muted-foreground"><span className={cn("size-1.5 rounded-full",dot)}/>{movement==="Straight"?"직진":"좌회전"} <span className="text-foreground">{live?`${seconds}초`:"—"}</span></span>;};return <div className="flex shrink-0 items-center gap-3">{summary("Straight")}{summary("Left Turn")}</div>;};
- return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-1 flex-col"><div className="min-w-0 shrink-0"><div className="flex min-w-0 items-center gap-3"><h1 className="w-full min-w-0 break-keep text-[24px] font-black tracking-tight text-slate-900 dark:text-white leading-tight">{intersectionName}</h1></div><div className="mt-1.5 flex min-h-10 items-center gap-4 rounded-xl bg-white px-3 py-1.5 dark:bg-[#151821]"><div className="flex min-w-0 flex-1 items-baseline gap-1.5"><span className="shrink-0 text-[10px] font-bold text-slate-400">현재 속도</span><span className="text-[22px] font-black tabular-nums text-foreground">{currentSpeedKmh}</span><span className="text-xs font-bold text-slate-400">km/h</span></div><span className="h-6 w-px shrink-0 bg-slate-200 dark:bg-slate-700"/><div className="flex min-w-0 items-baseline gap-1.5"><span className="shrink-0 text-[10px] font-bold text-slate-400">남은 거리</span><span className="truncate text-[18px] font-black tabular-nums text-foreground">{formatRouteDistance(current?.distanceMeters??0)}</span></div></div><p className="mt-1 truncate whitespace-nowrap text-[11px] text-slate-400">실제 신호 우선 · 주행 중 조작 금지</p>{riskArea&&<div className="mt-1 flex h-7 min-w-0 items-center truncate rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 text-[11px] font-bold text-amber-700 dark:text-amber-300">{riskArea.causes.some((cause)=>cause.includes("신호위반"))?"⚠️ 신호위반 사고다발 · 감속 주의":"⚠️ 사고다발구역 · 전방 주의"}</div>}</div><div className="my-2.5 grid min-h-0 flex-1 grid-cols-2 gap-3">{tile("좌회전",leftSnapshot,"Left Turn")}{tile("직진",straightSnapshot,"Straight")}</div>{visibleRoute.length>0&&<div className="mb-2.5 min-h-0 shrink-0 overflow-hidden rounded-[18px] bg-white dark:bg-[#151821] divide-y divide-slate-100 dark:divide-slate-800">{visibleRoute.map((candidate,index)=><div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 px-4 py-2.5"><div className="min-w-0 flex-1"><p className="text-[10px] font-bold text-muted-foreground">{index===0?"2순위 예고":"3순위 예고"}</p><p className="truncate text-sm font-bold text-foreground">{candidate.intersection.crsrdNm}</p></div><div className="flex shrink-0 flex-col items-end gap-1"><span className="text-sm font-black tabular-nums text-foreground">{formatRouteDistance(candidate.distanceMeters)}</span>{routeSignalSummary(candidate)}</div></div>)}</div>}<button type="button" disabled={!nextIntersection} onClick={onAdvanceNext} className="flex h-[48px] w-full shrink-0 items-center justify-center rounded-[16px] bg-slate-900 text-[15px] font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-35 dark:bg-white dark:text-slate-950">다음 교차로</button></section>;
+ return <section aria-label="운전 집중 신호 안내" className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-1 flex-col"><div className="min-w-0 shrink-0"><div className="flex min-w-0 items-center gap-3"><h1 onClick={onTitleTap} className="w-full min-w-0 cursor-pointer break-keep text-[24px] font-black tracking-tight text-slate-900 dark:text-white leading-tight">{intersectionName}</h1></div><div className="mt-1.5 flex min-h-10 items-center gap-4 rounded-xl bg-white px-3 py-1.5 dark:bg-[#151821]"><div className="flex min-w-0 flex-1 items-baseline gap-1.5"><span className="shrink-0 text-[10px] font-bold text-slate-400">현재 속도</span><span className="text-[22px] font-black tabular-nums text-foreground">{currentSpeedKmh}</span><span className="text-xs font-bold text-slate-400">km/h</span></div><span className="h-6 w-px shrink-0 bg-slate-200 dark:bg-slate-700"/><div className="flex min-w-0 items-baseline gap-1.5"><span className="shrink-0 text-[10px] font-bold text-slate-400">남은 거리</span><span className="truncate text-[18px] font-black tabular-nums text-foreground">{formatRouteDistance(current?.distanceMeters??0)}</span></div></div><p className="mt-1 truncate whitespace-nowrap text-[11px] text-slate-400">실제 신호 우선 · 주행 중 조작 금지</p>{diagnosticsVisible&&<div className="truncate rounded-md bg-slate-900 px-2 py-1 text-[9px] font-semibold text-slate-100">{diagnosticText}</div>}{riskArea&&<div className="mt-1 flex h-7 min-w-0 items-center truncate rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 text-[11px] font-bold text-amber-700 dark:text-amber-300">{riskArea.causes.some((cause)=>cause.includes("신호위반"))?"⚠️ 신호위반 사고다발 · 감속 주의":"⚠️ 사고다발구역 · 전방 주의"}</div>}</div><div className="my-2.5 grid min-h-0 flex-1 grid-cols-2 gap-3">{tile("좌회전",leftSnapshot,"Left Turn")}{tile("직진",straightSnapshot,"Straight")}</div>{visibleRoute.length>0&&<div className="mb-2.5 min-h-0 shrink-0 overflow-hidden rounded-[18px] bg-white dark:bg-[#151821] divide-y divide-slate-100 dark:divide-slate-800">{visibleRoute.map((candidate,index)=><div key={candidate.intersection.crsrdId} className="flex min-w-0 items-center justify-between gap-3 px-4 py-2.5"><div className="min-w-0 flex-1"><p className="text-[10px] font-bold text-muted-foreground">{index===0?"2순위 예고":"3순위 예고"}</p><p className="truncate text-sm font-bold text-foreground">{candidate.intersection.crsrdNm}</p></div><div className="flex shrink-0 flex-col items-end gap-1"><span className="text-sm font-black tabular-nums text-foreground">{formatRouteDistance(candidate.distanceMeters)}</span>{routeSignalSummary(candidate)}</div></div>)}</div>}<button type="button" disabled={!nextIntersection} onClick={onAdvanceNext} className="flex h-[48px] w-full shrink-0 items-center justify-center rounded-[16px] bg-slate-900 text-[15px] font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-35 dark:bg-white dark:text-slate-950">다음 교차로</button></section>;
 }
 function PedestrianFocusView({intersections,riskAreas,fallbackRiskArea,regionName,regionHasNoSignals,now,receivedAtFor}:{intersections:Array<{intersection:Intersection;distanceMeters:number}>;riskAreas:Array<readonly [string,AccidentRiskArea|null]>;fallbackRiskArea:AccidentRiskArea|null;regionName:string;regionHasNoSignals:boolean;now:number;receivedAtFor:(id:string)=>number|null}){
  if(intersections.length===0)return <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center"><p className="mb-3 truncate text-sm font-extrabold">{regionName}</p>{regionHasNoSignals&&<span className="mb-3 rounded-full bg-amber-500/15 px-3 py-1.5 text-xs font-black text-amber-700 dark:text-amber-300">신호 데이터 미연동 지역</span>}{fallbackRiskArea&&<span className="mb-3 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-black text-amber-700 dark:text-amber-300">⚠️ 사고다발구역 · 전방 주의</span>}<div className="relative mb-5 grid size-20 place-items-center"><span className="absolute inset-0 animate-ping rounded-full border border-primary/25"/><span className="relative size-3 rounded-full bg-primary"/></div><h1 className="text-xl font-black">보행 신호 확인 중</h1><p className="mt-2 text-sm text-muted-foreground">주변 횡단보도 신호를 확인하고 있습니다</p></div>;

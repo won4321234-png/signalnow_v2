@@ -31,7 +31,7 @@ export class TrafficApiRequestError extends Error {
   }
 }
 
-async function fetchTrafficApiPage<T extends KlidIntersectionRecord | KlidSignalRecord>(options: TrafficApiClientOptions & { path: string }): Promise<TrafficApiPageResult<T>> {
+async function fetchTrafficApiPageOnce<T extends KlidIntersectionRecord | KlidSignalRecord>(options: TrafficApiClientOptions & { path: string }): Promise<TrafficApiPageResult<T>> {
   const { path, serviceKey, stdgCd, pageNo = 1, numOfRows = 100, basePath = TRAFFIC_API_BASE_PATH } = options;
   const normalizedServiceKey = normalizeServiceKey(serviceKey);
   const directParams = new URLSearchParams(); directParams.set("pageNo", String(pageNo)); directParams.set("numOfRows", String(numOfRows)); directParams.set("type", "JSON"); if (stdgCd !== "ALL") directParams.set("stdgCd", stdgCd); if (options.crsrdId) directParams.set("crsrdId", options.crsrdId); directParams.set("serviceKey", normalizedServiceKey);
@@ -126,6 +126,19 @@ async function fetchTrafficApiPage<T extends KlidIntersectionRecord | KlidSignal
   logDev("전국 교차로 API 응답", path, { resultCode: header?.resultCode ?? null, resultMsg: header?.resultMsg ?? null, totalCount: body?.totalCount ?? 0, itemCount });
   if (header?.resultCode && header.resultCode !== "K0" && header.resultCode !== "00") { const message = header.resultMsg ?? "Traffic API returned an error."; if (header.resultCode === "K3" || header.resultMsg === "NODATA_ERROR") return { totalCount: 0, items: [], debug }; throw new TrafficApiRequestError(message, { ...debug, apiStatus: `api-error:${header.resultCode}` }); }
   return { totalCount: Number(body?.totalCount ?? 0), items: items as T[], debug };
+}
+
+async function fetchTrafficApiPage<T extends KlidIntersectionRecord | KlidSignalRecord>(options: TrafficApiClientOptions & { path: string }): Promise<TrafficApiPageResult<T>> {
+  try {
+    return await fetchTrafficApiPageOnce<T>(options);
+  } catch (firstError) {
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+    try {
+      return await fetchTrafficApiPageOnce<T>(options);
+    } catch {
+      throw firstError;
+    }
+  }
 }
 
 export async function fetchTrafficMapInfo(options: TrafficApiClientOptions): Promise<TrafficApiPageResult<KlidIntersectionRecord>> { return fetchTrafficApiPage<KlidIntersectionRecord>({ ...options, path: "/crsrd_map_info" }); }

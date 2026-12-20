@@ -23,7 +23,7 @@ const MAX_PAGE = 1000;
 const MAX_ROWS = 100;
 const REQUEST_TIMEOUT_MS = 9000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 60;
+const RATE_LIMIT_MAX = 180;
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
 
 function jsonResponse(res: Response, status: number, body: unknown): void {
