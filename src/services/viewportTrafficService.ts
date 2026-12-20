@@ -234,7 +234,7 @@ export async function loadIntersectionsForViewport(viewport: Viewport, options: 
           parsedItems: intersectionCache.size,
           visibleCount,
         });
-        if (visibleCount >= 300 || pageItems.length === 0) break;
+        if (pageItems.length === 0) break;
       }
 
       const visible = [...intersectionCache.values()].filter((item) => contains(item, paddedViewport));

@@ -327,10 +327,13 @@ function AppInner() {
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
-    const tick = () => {
+    const tick = (refreshOnly = false) => {
       if (cancelled) return;
       const now = Date.now();
-      setCountdownNow(now);
+      if (!refreshOnly) {
+        setCountdownNow(now);
+        return;
+      }
       const refreshTargetId = selectedId;
       const receivedAt = signalReceivedAtRef.current.get(refreshTargetId);
       const sourceSignals = signalDataRef.current.get(refreshTargetId);
@@ -350,7 +353,7 @@ function AppInner() {
       const retry = signalRefreshRetryRef.current.get(refreshTargetId);
       if (retry && now < retry.nextRetryAt && !burstActive) return;
       signalRefreshInFlightRef.current = true;
-      debugLog("signal phase refresh start", { region: regionId, crsrdId: refreshTargetId, reason: burstActive ? "burst-remaining-3-or-less" : "remaining-reached-zero", pollingInterval: 1000, retryAttempt: retry?.attempt ?? 0 });
+      debugLog("signal phase refresh start", { region: regionId, crsrdId: refreshTargetId, reason: burstActive ? "burst-remaining-3-or-less" : "remaining-reached-zero", pollingInterval: 500, retryAttempt: retry?.attempt ?? 0 });
       fetchSelectedIntersectionSignals(refreshTargetId, { forceRefresh: true })
         .then((result) => {
           if (cancelled) return;
@@ -385,8 +388,15 @@ function AppInner() {
         })
         .finally(() => { signalRefreshInFlightRef.current = false; });
     };
-    const timer = window.setInterval(tick, 1000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    // The displayed countdown has exactly one 1-second master clock.
+    // A separate 500ms watcher only checks whether an urgent network refresh is due.
+    const masterClock = window.setInterval(() => tick(), 1000);
+    const burstPoll = window.setInterval(() => tick(true), 500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(masterClock);
+      window.clearInterval(burstPoll);
+    };
   }, [selectedId, regionId]);
 
   useEffect(() => {
