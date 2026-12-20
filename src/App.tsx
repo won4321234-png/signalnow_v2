@@ -327,10 +327,12 @@ function AppInner() {
     let timer: number | null = null;
     const schedule = (delay: number) => {
       if (cancelled) return;
+      if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(tick, delay);
     };
     const tick = () => {
       if (cancelled) return;
+      timer = null;
       const now = Date.now();
       setCountdownNow(now);
       const refreshTargetId = selectedId;
